@@ -53,17 +53,34 @@ func TestInfoCardLinks(t *testing.T) {
 	if len(fr.Hits) != 1 || fr.Hits[0].Verdict != Suspect || fr.Hits[0].Remove {
 		t.Errorf("mid-film, want unticked check row: %+v", fr.Hits)
 	}
-	// dialogue that only mentions a domain or an info@ address stays a check row
+	// dialogue that only mentions a domain stays a check row
 	for _, text := range []string{
-		"They said it was randomly sent to info@theranos.com, the general email.",
 		"AARON'S WEBSITE, theinfo.org,",
 		"www.rickandmorty.com.",
-		"to information@losangeles.gov, so action has been taken.",
+		"@historicbrentwood.info.",
+		"Mail info@theranos.com or see www.theranos.com",
 	} {
 		fr := scanText(t, film(200, 199, text))
 		if len(fr.Hits) != 1 || fr.Hits[0].Verdict != Suspect {
 			t.Errorf("want check row only: %q -> %+v", text, fr.Hits)
 		}
+	}
+	// an e-mail address in dialogue or on screen is not flagged at all
+	for _, text := range []string{
+		"They said it was randomly sent to info@theranos.com, the general email.",
+		"to information@losangeles.gov, so action has been taken.",
+		"HAS RECIBIDO UN MENSAJE SEGURO DE GDF065@PROTONMAIL.COM",
+		"Dostępna na miejscu albo przez stronę GłosCzarnych@gmail.com.",
+		"Μπορείτε να το αγοράσετε μέσω Venmo στο ΜαύρεςΦωνές@gmail.com.",
+		"concierge@fyre.com",
+	} {
+		if v, why := Classify(text); v != Keep {
+			t.Errorf("e-mail in dialogue flagged (%s): %q", why, text)
+		}
+	}
+	// but an advert with an address is still promo
+	if v, _ := Classify("Advertise your product here, contact ads@example.com"); v != Promo {
+		t.Error("advert with an e-mail address must stay promo")
 	}
 	for _, text := range []string{"I need more information.", "Más información, por favor."} {
 		if v, _ := Classify(text); v != Keep {

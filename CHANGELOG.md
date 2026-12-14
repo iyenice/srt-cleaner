@@ -6,6 +6,8 @@
 - Rules are saved in `rules.txt` next to the exe, one per line (`remove: text` / `keep: text`), and can be edited by hand ("Open my rules" in the same menu). The file is re-read at every scan.
 - `keep` wins over `remove`, and both win over the built-in rules. A `remove` rule applies anywhere in a file. Text shorter than 4 characters is refused.
 - The open preview is updated straight away; lines that were not listed need a new scan.
+- An e-mail address in dialogue or on-screen text (`BlackVoices@gmail.com`) is no longer listed as a check row. In the library's log about 40 of 63 check rows were such addresses, none of them promo. Adverts and credits that contain an address are still removed by their own rules.
+- Exe icon rebuilt with plain bitmap images for the small sizes.
 
 ## 0.3 (2026-12-14)
 

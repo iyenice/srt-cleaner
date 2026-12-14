@@ -59,6 +59,7 @@ var suspectRules = []rule{
 var (
 	tagRe   = regexp.MustCompile(`<[^>]*>|\{[^}]*\}`)
 	spaceRe = regexp.MustCompile(`\s+`)
+	emailRe = regexp.MustCompile(`(?i)[^\s@:;,<>()]+@[a-z0-9-]+(\.[a-z0-9-]+)+`)
 )
 
 // plainText removes formatting tags (<i>, {\an8}, ASS overrides, \N) so rules see the words only.
@@ -88,6 +89,9 @@ func Classify(text string) (Verdict, string) {
 			return Promo, ru.reason
 		}
 	}
+	// an e-mail address spoken or shown in the film is dialogue, not a link
+	// worth checking; adverts with an address are caught by promoRules above
+	t = emailRe.ReplaceAllString(t, " ")
 	for _, ru := range suspectRules {
 		if ru.re.MatchString(t) {
 			return Suspect, ru.reason

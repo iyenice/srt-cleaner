@@ -59,6 +59,7 @@ Rules live in [`rules.go`](rules.go); the tests lock in every case.
 | Credit label with a colon | `Subtitles: Arigon` | promo in the first 10 cues or the last 10% of the file (at least 15 cues); check row mid-film |
 | "More information at" + link | `MÁS INFORMACIÓN EN WWW.…COM.` | promo near the start or end; check row mid-film |
 | A line that is only a website, or dialogue with a domain | `www.rickandmorty.com.` | check row only, never removed automatically |
+| An e-mail address in dialogue | `Write to info@example.com` | not flagged |
 
 ## Building
 
