@@ -19,6 +19,7 @@ func main() {
 		fmt.Println("usage: srtclean [-apply] [-copies] [-bak] folder-or-file ...")
 		os.Exit(2)
 	}
+	customRules.Store(loadUserRules())
 	files, hidden, errs := Collect(roots, true, nil)
 	for _, h := range hidden {
 		fmt.Println("  HIDDEN ", h)

@@ -18,7 +18,23 @@ Timecodes are never touched. Only whole cues are removed, and `.srt` cue numbers
 3. **Scan & preview** — nothing is changed yet. Ticked rows are promo and will be removed. Yellow rows are "check" rows: they look suspicious (a link, a domain, a possible credit) but are only removed if you tick them. Double-click a row to show the file in Explorer.
 4. **Clean** — removes the ticked cues. Each row turns into "removed ✓" and the full report is on the Log tab.
 
-The app is portable: `settings.json`, `srtclean.log` and `srtclean-crash.log` are kept next to the exe. Nothing is installed and nothing is written elsewhere, unless the exe's folder is read-only (then `%APPDATA%\SRT Cleaner` is used).
+### Your own rules
+
+Right-click a row in the preview:
+
+- **Always remove lines like this…** — every cue containing that text is ticked as promo from now on, anywhere in a file.
+- **Never flag lines like this…** — cues containing that text are no longer listed.
+
+The app proposes the text and you can shorten it to the part that never changes, such as a site name. Rules go into `rules.txt` next to the exe and can be edited by hand:
+
+```
+remove: wannatalkaboutit.com
+keep: www.rickandmorty.com
+```
+
+Upper and lower case are ignored. `keep` wins over `remove`, and both win over the built-in rules. The file is re-read at every scan.
+
+The app is portable: `settings.json`, `rules.txt`, `srtclean.log` and `srtclean-crash.log` are kept next to the exe. Nothing is installed and nothing is written elsewhere, unless the exe's folder is read-only (then `%APPDATA%\SRT Cleaner` is used).
 
 ### What is skipped
 

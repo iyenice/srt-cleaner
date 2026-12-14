@@ -1,0 +1,183 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+)
+
+// Your own rules live in rules.txt next to the exe, one per line:
+//
+//	remove: wannatalkaboutit.com
+//	keep: www.rickandmorty.com
+//
+// A cue whose text contains the phrase (upper/lower case ignored) is always
+// removed ("remove") or never flagged ("keep"). "keep" wins over "remove",
+// and both win over the built-in rules.
+
+const (
+	rulesFileName    = "rules.txt"
+	minPhraseLen     = 4
+	userRulePrefix   = "your rule: "
+	rulesFileHeader  = "# SRT Cleaner: your own rules. One per line, upper/lower case is ignored.\n#   remove: text   a cue containing this text is always removed\n#   keep: text     a cue containing this text is never flagged\n# Lines starting with # are ignored. Delete a line to drop the rule.\n\n"
+	ruleKindRemove   = "remove"
+	ruleKindKeep     = "keep"
+	maxPhraseDisplay = 40
+)
+
+// UserRules is an immutable set of phrases; replace it as a whole.
+type UserRules struct {
+	Remove []string // normalised phrases
+	Keep   []string
+}
+
+// customRules is what Classify consults. nil means no custom rules.
+var customRules atomic.Pointer[UserRules]
+
+// normPhrase puts cue text and rule phrases in the same shape for matching.
+func normPhrase(s string) string { return strings.ToLower(plainText(s)) }
+
+func rulesPath() string { return filepath.Join(dataDir(), rulesFileName) }
+
+func parseUserRules(s string) *UserRules {
+	ur := &UserRules{}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimPrefix(s, "\xef\xbb\xbf"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		kind, phrase, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		kind = strings.ToLower(strings.TrimSpace(kind))
+		phrase = normPhrase(phrase)
+		if len([]rune(phrase)) < minPhraseLen || seen[kind+"\x00"+phrase] {
+			continue
+		}
+		seen[kind+"\x00"+phrase] = true
+		switch kind {
+		case ruleKindRemove:
+			ur.Remove = append(ur.Remove, phrase)
+		case ruleKindKeep:
+			ur.Keep = append(ur.Keep, phrase)
+		}
+	}
+	return ur
+}
+
+// loadUserRules reads rules.txt; a missing file is simply no rules.
+func loadUserRules() *UserRules {
+	b, err := os.ReadFile(rulesPath())
+	if err != nil {
+		return &UserRules{}
+	}
+	return parseUserRules(string(b))
+}
+
+// match reports what the custom rules say about already-plain cue text.
+func (ur *UserRules) match(plain string) (Verdict, string, bool) {
+	if ur == nil || (len(ur.Remove) == 0 && len(ur.Keep) == 0) {
+		return Keep, "", false
+	}
+	low := strings.ToLower(plain)
+	for _, p := range ur.Keep {
+		if strings.Contains(low, p) {
+			return Keep, "", true
+		}
+	}
+	for _, p := range ur.Remove {
+		if strings.Contains(low, p) {
+			return Promo, userRulePrefix + shortPhrase(p), true
+		}
+	}
+	return Keep, "", false
+}
+
+func shortPhrase(p string) string {
+	if r := []rune(p); len(r) > maxPhraseDisplay {
+		return string(r[:maxPhraseDisplay-1]) + "…"
+	}
+	return p
+}
+
+// addUserRule appends one rule to rules.txt and returns the reloaded set.
+func addUserRule(kind, phrase string) (*UserRules, error) {
+	phrase = normPhrase(phrase)
+	if len([]rune(phrase)) < minPhraseLen {
+		return nil, fmt.Errorf("the text is too short: use at least %d characters, so the rule cannot match ordinary dialogue", minPhraseLen)
+	}
+	if strings.ContainsAny(phrase, "\r\n") {
+		return nil, fmt.Errorf("the text must be a single line")
+	}
+	p := rulesPath()
+	prev, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	out := string(prev)
+	if out == "" {
+		out = rulesFileHeader
+	} else if !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	out += kind + ": " + phrase + "\n"
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return nil, err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(out), 0o644); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return nil, err
+	}
+	return parseUserRules(out), nil
+}
+
+var domainRe = regexp.MustCompile(`(?i)(?:https?://)?(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,})`)
+
+// suggestPhrase proposes the text for a new rule from a preview row: the
+// site name when the row was flagged for a link (so the rule also catches
+// the same card in other languages), otherwise the whole line.
+func suggestPhrase(h *Hit) string {
+	plain := plainText(h.Cue.Text)
+	if strings.Contains(h.Reason, "link") || strings.Contains(h.Reason, "domain") {
+		if m := domainRe.FindStringSubmatch(plain); m != nil {
+			return strings.ToLower(m[1])
+		}
+	}
+	return normPhrase(plain)
+}
+
+// applyUserRules re-judges the rows of a finished scan after a rule was
+// added, without reading the files again. Rows that are already cleaned are
+// left alone. It returns the rows to show and how many changed.
+func applyUserRules(ur *UserRules, reports []*FileReport) (hits []*Hit, changed int) {
+	for _, fr := range reports {
+		kept := fr.Hits[:0]
+		for _, h := range fr.Hits {
+			if h.State == "" {
+				if v, why, ok := ur.match(plainText(h.Cue.Text)); ok {
+					if v == Keep {
+						changed++
+						continue // no longer flagged
+					}
+					if h.Verdict != Promo || !h.Remove || h.Reason != why {
+						changed++
+					}
+					h.Verdict, h.Reason, h.Remove = Promo, why, true
+				}
+			}
+			kept = append(kept, h)
+		}
+		fr.Hits = kept
+		hits = append(hits, kept...)
+	}
+	return hits, changed
+}

@@ -124,6 +124,7 @@ func main() {
 	if alreadyRunning() {
 		return
 	}
+	customRules.Store(loadUserRules())
 	a := &app{s: loadSettings(), model: &hitModel{}}
 	a.model.onChange = a.updateSummary
 	if err := a.build(); err != nil {
@@ -281,7 +282,7 @@ func (a *app) build() error {
 												Children: []Widget{
 													Label{AssignTo: &a.summary, Text: "Nothing scanned yet.", Font: Font{Family: "Segoe UI", PointSize: 9, Bold: true}},
 													HSpacer{},
-													Label{Text: "Yellow = check by eye (not removed unless ticked)", TextColor: grey},
+													Label{Text: "Yellow = check by eye, not removed unless ticked  ·  right-click a row to add your own rule", TextColor: grey},
 													PushButton{AssignTo: &a.tickBtns[0], Text: "Tick all", OnClicked: a.guard(func() { a.tick(func(h *Hit) bool { return true }) })},
 													PushButton{AssignTo: &a.tickBtns[1], Text: "Untick all", OnClicked: a.guard(func() { a.tick(func(h *Hit) bool { return false }) })},
 													PushButton{AssignTo: &a.tickBtns[2], Text: "Promo only", OnClicked: a.guard(func() { a.tick(func(h *Hit) bool { return h.Verdict == Promo }) })},
@@ -292,6 +293,13 @@ func (a *app) build() error {
 												CheckBoxes:      true,
 												MultiSelection:  true,
 												OnItemActivated: a.guard(a.showHitFile),
+												ContextMenuItems: []MenuItem{
+													Action{Text: "Always remove lines like this…", OnTriggered: a.guard(func() { a.teach(ruleKindRemove) })},
+													Action{Text: "Never flag lines like this…", OnTriggered: a.guard(func() { a.teach(ruleKindKeep) })},
+													Separator{},
+													Action{Text: "Show file in Explorer", OnTriggered: a.guard(a.showHitFile)},
+													Action{Text: "Open my rules (rules.txt)", OnTriggered: a.guard(a.openRulesFile)},
+												},
 												Columns: []TableViewColumn{
 													{Title: "File", Width: 330},
 													{Title: "Cue", Width: 55, Alignment: AlignFar},
@@ -680,6 +688,82 @@ func (a *app) showHitFile() {
 	cmd.Start()
 }
 
+// ---------- your own rules ----------
+
+// teach adds a "remove" or "keep" rule from the selected preview row.
+func (a *app) teach(kind string) {
+	if a.busy {
+		return
+	}
+	i := a.table.CurrentIndex()
+	if i < 0 || i >= len(a.model.hits) {
+		a.setStatus("Select a row in the preview first, then right-click it.")
+		return
+	}
+	title, explain := "Always remove", "Every line that contains this text will be removed (ticked) from now on:"
+	if kind == ruleKindKeep {
+		title, explain = "Never flag", "Lines that contain this text will no longer be listed or removed:"
+	}
+	phrase, ok := a.askPhrase(title, explain, suggestPhrase(a.model.hits[i]))
+	if !ok {
+		return
+	}
+	ur, err := addUserRule(kind, phrase)
+	if err != nil {
+		walk.MsgBox(a.mw, "SRT Cleaner", "The rule was not saved: "+err.Error(), walk.MsgBoxIconWarning)
+		return
+	}
+	customRules.Store(ur)
+	hits, changed := applyUserRules(ur, a.reports)
+	a.model.hits = hits
+	a.model.PublishRowsReset()
+	a.updateSummary()
+	a.setStatus(fmt.Sprintf("Rule saved to %s. %d row(s) in this preview updated. Scan again to apply it to lines that were not listed.", rulesPath(), changed))
+}
+
+// askPhrase lets the user shorten the text to the part that matters.
+func (a *app) askPhrase(title, explain, initial string) (string, bool) {
+	var (
+		dlg          *walk.Dialog
+		le           *walk.LineEdit
+		okPB, cancel *walk.PushButton
+		out          string
+	)
+	rc, err := Dialog{
+		AssignTo:      &dlg,
+		Title:         title,
+		MinSize:       Size{Width: 560, Height: 170},
+		Layout:        VBox{},
+		DefaultButton: &okPB,
+		CancelButton:  &cancel,
+		Children: []Widget{
+			Label{Text: explain},
+			LineEdit{AssignTo: &le, Text: initial},
+			Label{Text: "Tip: shorten it to the part that never changes, such as the site name. Upper and lower case do not matter.", TextColor: walk.RGB(110, 110, 110)},
+			Composite{
+				Layout: HBox{MarginsZero: true},
+				Children: []Widget{
+					HSpacer{},
+					PushButton{AssignTo: &okPB, Text: "Save rule", OnClicked: func() { out = le.Text(); dlg.Accept() }},
+					PushButton{AssignTo: &cancel, Text: "Cancel", OnClicked: func() { dlg.Cancel() }},
+				},
+			},
+		},
+	}.Run(a.mw)
+	return out, err == nil && rc == walk.DlgCmdOK && strings.TrimSpace(out) != ""
+}
+
+func (a *app) openRulesFile() {
+	p := rulesPath()
+	if _, err := os.Stat(p); os.IsNotExist(err) {
+		if err := os.WriteFile(p, []byte(rulesFileHeader), 0o644); err != nil {
+			a.setStatus("Could not create " + p + ": " + err.Error())
+			return
+		}
+	}
+	exec.Command("notepad", p).Start()
+}
+
 func (a *app) logAppend(s string) {
 	a.mw.Synchronize(func() { a.logTE.AppendText(strings.ReplaceAll(s, "\n", "\r\n")) })
 }
@@ -699,6 +783,7 @@ func (a *app) scan() {
 	}
 	a.captureOptions()
 	a.s.save()
+	customRules.Store(loadUserRules()) // pick up hand edits to rules.txt
 	roots := append([]string{}, a.s.Roots...)
 	recursive := a.s.Recursive
 	a.cancel.Store(false)

@@ -2,6 +2,8 @@
 srtclean-cli
 /srt-cleaner
 settings.json
+rules.txt
+rules.txt.tmp
 settings.json.tmp
 srtclean.log
 srtclean-crash.log

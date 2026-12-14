@@ -79,6 +79,10 @@ func Classify(text string) (Verdict, string) {
 	if t == "" {
 		return Keep, ""
 	}
+	// your own rules (rules.txt) come first
+	if v, why, ok := customRules.Load().match(t); ok {
+		return v, why
+	}
 	for _, ru := range promoRules {
 		if ru.re.MatchString(t) {
 			return Promo, ru.reason

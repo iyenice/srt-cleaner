@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4 (2026-12-14)
+
+- Your own rules: right-click a row in the preview and choose "Always remove lines like this…" or "Never flag lines like this…". The app proposes the text (the site name for link rows, otherwise the whole line) and you can shorten it before saving.
+- Rules are saved in `rules.txt` next to the exe, one per line (`remove: text` / `keep: text`), and can be edited by hand ("Open my rules" in the same menu). The file is re-read at every scan.
+- `keep` wins over `remove`, and both win over the built-in rules. A `remove` rule applies anywhere in a file. Text shorter than 4 characters is refused.
+- The open preview is updated straight away; lines that were not listed need a new scan.
+
 ## 0.3 (2026-12-14)
 
 Rules
