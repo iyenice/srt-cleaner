@@ -1,0 +1,36 @@
+name: release
+
+# Push a tag like v0.4.1 with notes in .github/release-notes/<tag>.md:
+# the exe is built here, tested, and attached to a new GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Test
+        run: go vet . && GOOS=windows GOARCH=amd64 go vet . && go test .
+      - name: Check version
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          grep -q "appVersion = \"$want\"" settings.go || { echo "settings.go appVersion is not $want"; exit 1; }
+      - name: Build Windows exe
+        run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o SRT-Cleaner.exe .
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=".github/release-notes/${GITHUB_REF_NAME}.md"
+          test -f "$notes" || { echo "missing $notes"; exit 1; }
+          cp "$notes" notes.md
+          printf '\n**SHA-256** `SRT-Cleaner.exe`: `%s`\n' "$(sha256sum SRT-Cleaner.exe | cut -d' ' -f1)" >> notes.md
+          gh release create "$GITHUB_REF_NAME" SRT-Cleaner.exe --title "SRT Cleaner ${GITHUB_REF_NAME#v}" --notes-file notes.md
