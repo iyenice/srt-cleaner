@@ -1,0 +1,1183 @@
+//go:build windows
+
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"fmt"
+	"image/png"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/lxn/walk"
+	. "github.com/lxn/walk/declarative"
+	"github.com/lxn/win"
+)
+
+//go:embed icon64.png
+var iconPNG []byte
+
+const subFilter = "Subtitles (*.srt;*.sub;*.ass;*.ssa;*.vtt)|*.srt;*.sub;*.ass;*.ssa;*.vtt|All files (*.*)|*.*"
+
+type app struct {
+	mw            *walk.MainWindow
+	s             *Settings
+	rootsLB       *walk.ListBox
+	rootsMdl      *rootsModel
+	tickBtns      []*walk.PushButton
+	closeWhenDone bool
+	pathLE        *walk.LineEdit
+	recursiveCB   *walk.CheckBox
+	backupCB      *walk.CheckBox
+	overwriteRB   *walk.RadioButton
+	copiesRB      *walk.RadioButton
+	scanPB        *walk.PushButton
+	cleanPB       *walk.PushButton
+	stopPB        *walk.PushButton
+	rootBtns      []*walk.PushButton
+	progress      *walk.ProgressBar
+	status        *walk.StatusBarItem
+	summary       *walk.Label
+	tabs          *walk.TabWidget
+	table         *walk.TableView
+	logTE         *walk.TextEdit
+	model         *hitModel
+	reports       []*FileReport
+	scanRoots     []string
+	busy          bool
+	cancel        atomic.Bool
+}
+
+// ---------- preview table model ----------
+
+type hitModel struct {
+	walk.TableModelBase
+	hits     []*Hit
+	roots    []string
+	onChange func()
+}
+
+func (m *hitModel) RowCount() int { return len(m.hits) }
+
+func (m *hitModel) Value(row, col int) interface{} {
+	h := m.hits[row]
+	switch col {
+	case 0:
+		return relName(m.roots, h.File.Path)
+	case 1:
+		return h.Cue.Index + 1
+	case 2:
+		return h.Cue.Time
+	case 3:
+		return short(h.Cue.Text, 300)
+	case 4:
+		if h.State != "" {
+			return h.State
+		}
+		if h.Verdict == Promo {
+			return "promo · " + h.Reason
+		}
+		return "check · " + h.Reason
+	}
+	return ""
+}
+
+// Checked: rows that are already done show no tick, so the boxes always match
+// the "N ticked" count in the header.
+func (m *hitModel) Checked(row int) bool { return m.hits[row].Remove && m.hits[row].State == "" }
+
+func (m *hitModel) SetChecked(row int, checked bool) error {
+	if m.hits[row].State == "" {
+		m.hits[row].Remove = checked
+	}
+	if m.onChange != nil {
+		m.onChange()
+	}
+	return nil
+}
+
+func (m *hitModel) StyleCell(st *walk.CellStyle) {
+	if st.Row() < 0 || st.Row() >= len(m.hits) {
+		return
+	}
+	h := m.hits[st.Row()]
+	switch {
+	case strings.HasPrefix(h.State, "error"):
+		st.TextColor = walk.RGB(190, 30, 30)
+	case h.State != "":
+		st.TextColor = walk.RGB(130, 130, 130)
+	case h.Verdict == Suspect:
+		st.BackgroundColor = walk.RGB(255, 244, 200)
+	}
+}
+
+// ---------- main ----------
+
+func main() {
+	if alreadyRunning() {
+		return
+	}
+	a := &app{s: loadSettings(), model: &hitModel{}}
+	a.model.onChange = a.updateSummary
+	if err := a.build(); err != nil {
+		walk.MsgBox(nil, "SRT Cleaner", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	a.mw.Run()
+}
+
+func (a *app) build() error {
+	a.rootBtns = make([]*walk.PushButton, 6)
+	a.tickBtns = make([]*walk.PushButton, 3)
+	nb := 0
+	btn := func(text string, f func()) PushButton {
+		i := nb
+		nb++
+		return PushButton{AssignTo: &a.rootBtns[i], Text: text, OnClicked: a.guard(f)}
+	}
+	accent := walk.RGB(32, 92, 190)
+	white := walk.RGB(255, 255, 255)
+	soft := walk.RGB(214, 228, 255)
+	grey := walk.RGB(110, 110, 110)
+	var logo *walk.Bitmap
+	if img, err := png.Decode(bytes.NewReader(iconPNG)); err == nil {
+		logo, _ = walk.NewBitmapFromImageForDPI(img, 96)
+	}
+	if logo == nil {
+		logo, _ = walk.NewBitmap(walk.Size{Width: 1, Height: 1})
+	}
+	bold := Font{Family: "Segoe UI", PointSize: 10, Bold: true}
+	section := Font{Family: "Segoe UI", PointSize: 10, Bold: true}
+	err := MainWindow{
+		AssignTo:       &a.mw,
+		Title:          windowTitle,
+		Font:           Font{Family: "Segoe UI", PointSize: 9},
+		MinSize:        Size{Width: 780, Height: 620},
+		Size:           Size{Width: 1060, Height: 780},
+		Layout:         VBox{MarginsZero: true, SpacingZero: true},
+		OnDropFiles:    func(files []string) { a.guard(func() { a.onDrop(files) })() },
+		StatusBarItems: []StatusBarItem{{AssignTo: &a.status, Text: "Ready. Add folders, scan, check the preview, then clean.", Width: 3000}},
+		Children: []Widget{
+			// ---- header band ----
+			Composite{
+				Background: SolidColorBrush{Color: accent},
+				MinSize:    Size{Height: 64},
+				MaxSize:    Size{Height: 64},
+				Layout:     HBox{Margins: Margins{Left: 16, Top: 8, Right: 16, Bottom: 8}, Spacing: 12},
+				Children: []Widget{
+					ImageView{Image: logo, Mode: ImageViewModeZoom, MinSize: Size{Width: 44, Height: 44}, MaxSize: Size{Width: 44, Height: 44}, Background: SolidColorBrush{Color: accent}},
+					Composite{
+						Background: SolidColorBrush{Color: accent},
+						Layout:     VBox{MarginsZero: true, SpacingZero: true},
+						Children: []Widget{
+							Label{Text: "SRT Cleaner", TextColor: white, Background: SolidColorBrush{Color: accent}, Font: Font{Family: "Segoe UI Semibold", PointSize: 16}},
+							Label{Text: "Removes YTS / YIFY promo and credit lines from subtitle files", TextColor: soft, Background: SolidColorBrush{Color: accent}},
+						},
+					},
+					HSpacer{},
+					Label{Text: "v" + appVersion, TextColor: soft, Background: SolidColorBrush{Color: accent}},
+				},
+			},
+			// ---- body ----
+			Composite{
+				StretchFactor: 1,
+				Layout:        VBox{Margins: Margins{Left: 14, Top: 10, Right: 14, Bottom: 8}},
+				Children: []Widget{
+					VSplitter{
+						Children: []Widget{
+							Composite{
+								Layout: VBox{MarginsZero: true},
+								Children: []Widget{
+									// step 1
+									Composite{
+										Layout: HBox{MarginsZero: true},
+										Children: []Widget{
+											Label{Text: "1   Folders to scan", Font: section},
+											HSpacer{},
+											btn("Add folder…", a.addFolder),
+											btn("Add files…", a.addFiles),
+											btn("Network / NAS…", func() { a.browseNetwork(a.s.LastServer) }),
+											btn("Remove", a.removeRoots),
+											btn("Clear", a.clearRoots),
+										},
+									},
+									ListBox{
+										AssignTo:        &a.rootsLB,
+										MultiSelection:  true,
+										MinSize:         Size{Height: 100},
+										OnItemActivated: a.guard(a.openSelectedRoot),
+										OnKeyDown: func(k walk.Key) {
+											if k == walk.KeyDelete {
+												a.guard(a.removeRoots)()
+											}
+										},
+									},
+									Composite{
+										Layout: HBox{MarginsZero: true},
+										Children: []Widget{
+											LineEdit{
+												AssignTo:  &a.pathLE,
+												CueBanner: `Type or paste a path and press Enter   —   D:\Movies    Z:\    \\server\share\folder`,
+												OnKeyDown: func(k walk.Key) {
+													if k == walk.KeyReturn {
+														a.guard(a.addTyped)()
+													}
+												},
+											},
+											btn("Add path", a.addTyped),
+										},
+									},
+									Label{Text: "Tip: drag folders or subtitle files onto this window. Double-click a folder in the list to open it. Del removes it.", TextColor: grey},
+									VSpacer{Size: 6},
+									// step 2
+									Composite{
+										Layout: HBox{MarginsZero: true, Spacing: 14},
+										Children: []Widget{
+											Label{Text: "2   Options", Font: section},
+											CheckBox{AssignTo: &a.recursiveCB, Text: "Include subfolders", Checked: a.s.Recursive, OnClicked: a.guard(a.invalidatePreview)},
+											Label{Text: "Save as:", TextColor: grey},
+											Composite{
+												Layout: HBox{MarginsZero: true},
+												Children: []Widget{
+													RadioButton{AssignTo: &a.overwriteRB, Text: "Overwrite originals", OnClicked: a.guard(a.syncOptions)},
+													RadioButton{AssignTo: &a.copiesRB, Text: "Cleaned copies (name.clean.srt)", OnClicked: a.guard(a.syncOptions)},
+												},
+											},
+											CheckBox{AssignTo: &a.backupCB, Text: "Keep a .bak backup", Checked: false},
+											HSpacer{},
+										},
+									},
+									VSpacer{Size: 6},
+									// step 3
+									Composite{
+										Layout: HBox{MarginsZero: true},
+										Children: []Widget{
+											Label{Text: "3   Run", Font: section},
+											PushButton{AssignTo: &a.scanPB, Text: "Scan && preview", Font: bold, MinSize: Size{Width: 160, Height: 36}, OnClicked: a.guard(a.scan)},
+											PushButton{AssignTo: &a.cleanPB, Text: "Clean ticked cues", Font: bold, MinSize: Size{Width: 190, Height: 36}, Enabled: false, OnClicked: a.guard(a.clean)},
+											PushButton{AssignTo: &a.stopPB, Text: "Stop", MinSize: Size{Height: 36}, Enabled: false, OnClicked: func() { a.cancel.Store(true) }},
+											ProgressBar{AssignTo: &a.progress, MinSize: Size{Height: 20}},
+										},
+									},
+								},
+							},
+							TabWidget{
+								AssignTo:      &a.tabs,
+								StretchFactor: 3,
+								Pages: []TabPage{
+									{
+										Title:  "Preview",
+										Layout: VBox{},
+										Children: []Widget{
+											Composite{
+												Layout: HBox{MarginsZero: true},
+												Children: []Widget{
+													Label{AssignTo: &a.summary, Text: "Nothing scanned yet.", Font: Font{Family: "Segoe UI", PointSize: 9, Bold: true}},
+													HSpacer{},
+													Label{Text: "Yellow = check by eye (not removed unless ticked)", TextColor: grey},
+													PushButton{AssignTo: &a.tickBtns[0], Text: "Tick all", OnClicked: a.guard(func() { a.tick(func(h *Hit) bool { return true }) })},
+													PushButton{AssignTo: &a.tickBtns[1], Text: "Untick all", OnClicked: a.guard(func() { a.tick(func(h *Hit) bool { return false }) })},
+													PushButton{AssignTo: &a.tickBtns[2], Text: "Promo only", OnClicked: a.guard(func() { a.tick(func(h *Hit) bool { return h.Verdict == Promo }) })},
+												},
+											},
+											TableView{
+												AssignTo:        &a.table,
+												CheckBoxes:      true,
+												MultiSelection:  true,
+												OnItemActivated: a.guard(a.showHitFile),
+												Columns: []TableViewColumn{
+													{Title: "File", Width: 330},
+													{Title: "Cue", Width: 55, Alignment: AlignFar},
+													{Title: "Time", Width: 95},
+													{Title: "Text", Width: 340},
+													{Title: "Why / result", Width: 190},
+												},
+												Model: a.model,
+											},
+										},
+									},
+									{
+										Title:  "Log",
+										Layout: VBox{},
+										Children: []Widget{
+											TextEdit{AssignTo: &a.logTE, ReadOnly: true, VScroll: true, HScroll: true, Font: Font{Family: "Consolas", PointSize: 9}},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}.Create()
+	if err != nil {
+		return err
+	}
+	if img, err := png.Decode(bytes.NewReader(iconPNG)); err == nil {
+		if ic, err := walk.NewIconFromImageForDPI(img, 96); err == nil {
+			a.mw.SetIcon(ic)
+		}
+	}
+	a.overwriteRB.SetChecked(a.s.Overwrite)
+	a.copiesRB.SetChecked(!a.s.Overwrite)
+	a.backupCB.SetChecked(false) // never pre-ticked: tick it yourself if you want .bak files
+	a.syncOptions()
+	a.refreshRoots()
+	if a.s.W > 400 && a.s.H > 300 {
+		b := a.mw.BoundsPixels()
+		a.mw.SetBoundsPixels(walk.Rectangle{X: b.X, Y: b.Y, Width: a.s.W, Height: a.s.H})
+	}
+	if a.s.Maximized {
+		win.ShowWindow(a.mw.Handle(), win.SW_MAXIMIZE)
+	}
+	a.logTE.SetMaxLength(0x7FFFFFFE) // default edit limit is 32K characters
+	a.mw.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
+		if a.busy {
+			// let the current file finish so nothing is left half-written
+			*canceled = true
+			a.cancel.Store(true)
+			a.closeWhenDone = true
+			a.setStatus("Stopping… the window closes as soon as the current file is finished.")
+			return
+		}
+		a.cancel.Store(true)
+		a.captureOptions()
+		if win.IsZoomed(a.mw.Handle()) {
+			a.s.Maximized = true
+		} else {
+			a.s.Maximized = false
+			b := a.mw.BoundsPixels()
+			a.s.W, a.s.H = b.Width, b.Height
+		}
+		a.s.save()
+	})
+	return nil
+}
+
+// ---------- folder list ----------
+
+func cleanPath(p string) string {
+	p = strings.TrimSpace(strings.Trim(strings.TrimSpace(p), `"`))
+	p = strings.ReplaceAll(p, "/", `\`)
+	if len(p) > 3 {
+		p = strings.TrimRight(p, `\`)
+	}
+	if len(p) == 2 && p[1] == ':' {
+		p += `\`
+	}
+	return p
+}
+
+func (a *app) addRoot(p string) bool {
+	p = cleanPath(p)
+	if p == "" {
+		return false
+	}
+	for _, r := range a.s.Roots {
+		if strings.EqualFold(r, p) {
+			return false
+		}
+	}
+	a.s.Roots = append(a.s.Roots, p)
+	a.refreshRoots()
+	a.s.save()
+	a.invalidatePreview()
+	return true
+}
+
+// rootsModel is a bounds-checked list model: walk asks for items at stale
+// indexes after removals in a multi-selection ListBox, which used to crash.
+type rootsModel struct {
+	walk.ListModelBase
+	items []string
+}
+
+func (m *rootsModel) ItemCount() int { return len(m.items) }
+
+func (m *rootsModel) Value(i int) interface{} {
+	if i < 0 || i >= len(m.items) {
+		return ""
+	}
+	return m.items[i]
+}
+
+func (a *app) refreshRoots() {
+	// deselect everything first so walk has no stale selection to restore
+	a.rootsLB.SendMessage(win.LB_SETSEL, 0, ^uintptr(0))
+	if a.rootsMdl == nil {
+		a.rootsMdl = &rootsModel{}
+		a.rootsMdl.items = append([]string{}, a.s.Roots...)
+		a.rootsLB.SetModel(a.rootsMdl)
+		return
+	}
+	a.rootsMdl.items = append([]string{}, a.s.Roots...)
+	a.rootsMdl.PublishItemsReset()
+}
+
+func (a *app) removeRoots() {
+	if a.busy {
+		return
+	}
+	sel := a.rootsLB.SelectedIndexes()
+	if len(sel) == 0 {
+		a.setStatus("Select one or more lines in the list first.")
+		return
+	}
+	drop := map[int]bool{}
+	for _, i := range sel {
+		drop[i] = true
+	}
+	var keep []string
+	for i, r := range a.s.Roots {
+		if !drop[i] {
+			keep = append(keep, r)
+		}
+	}
+	a.s.Roots = keep
+	a.refreshRoots()
+	a.s.save()
+	a.invalidatePreview()
+}
+
+func (a *app) clearRoots() {
+	if a.busy || len(a.s.Roots) == 0 {
+		return
+	}
+	a.s.Roots = nil
+	a.refreshRoots()
+	a.s.save()
+	a.invalidatePreview()
+}
+
+func (a *app) onDrop(files []string) {
+	if a.busy {
+		return
+	}
+	n := 0
+	for _, f := range files {
+		st, err := os.Stat(f)
+		if err != nil {
+			continue
+		}
+		if (st.IsDir() || isSubtitle(f)) && a.addRoot(f) {
+			n++
+		}
+	}
+	a.setStatus(fmt.Sprintf("Added %d item(s) by drag and drop.", n))
+}
+
+func (a *app) addFolder() {
+	dlg := walk.FileDialog{Title: "Choose a folder with subtitles (or a movies folder)"}
+	if len(a.s.Roots) > 0 {
+		dlg.InitialDirPath = a.s.Roots[len(a.s.Roots)-1]
+	}
+	if ok, _ := dlg.ShowBrowseFolder(a.mw); ok && dlg.FilePath != "" {
+		a.addRoot(dlg.FilePath)
+	}
+}
+
+func (a *app) addFiles() {
+	dlg := walk.FileDialog{Title: "Choose subtitle files", Filter: subFilter}
+	if ok, _ := dlg.ShowOpenMultiple(a.mw); ok {
+		for _, f := range dlg.FilePaths {
+			a.addRoot(f)
+		}
+	}
+}
+
+// addTyped accepts a local path, mapped drive, \\server\share\folder or just \\server.
+func (a *app) addTyped() {
+	p := cleanPath(a.pathLE.Text())
+	if p == "" {
+		a.setStatus("Type a folder path first.")
+		return
+	}
+	if strings.HasPrefix(p, `\\`) && !strings.Contains(strings.TrimLeft(p, `\`), `\`) {
+		// only a server name: open the network browser there
+		a.pathLE.SetText("")
+		a.browseNetwork(strings.TrimLeft(p, `\`))
+		return
+	}
+	a.setStatus("Checking " + p + " …")
+	go func() {
+		defer a.workerRecover()
+		_, err := os.Stat(p)
+		if err != nil && strings.HasPrefix(p, `\\`) && needsLogin(err) {
+			done := make(chan bool)
+			a.mw.Synchronize(func() {
+				cancelled, lerr := promptLogin(uintptr(a.mw.Handle()), p)
+				done <- !cancelled && lerr == nil
+			})
+			if <-done {
+				_, err = os.Stat(p)
+			}
+		}
+		a.mw.Synchronize(func() {
+			if err != nil {
+				a.setStatus("Folder not reachable: " + p + " — " + friendlyNetErr(err))
+				return
+			}
+			a.addRoot(p)
+			a.pathLE.SetText("")
+			a.setStatus("Added " + p)
+		})
+	}()
+}
+
+func (a *app) openSelectedRoot() {
+	i := caretIndex(a.rootsLB)
+	if i >= 0 && i < len(a.s.Roots) {
+		exec.Command("explorer", a.s.Roots[i]).Start()
+	}
+}
+
+// ---------- options ----------
+
+func (a *app) syncOptions() {
+	a.backupCB.SetEnabled(a.overwriteRB.Checked())
+}
+
+func (a *app) captureOptions() {
+	a.s.Recursive = a.recursiveCB.Checked()
+	a.s.Overwrite = a.overwriteRB.Checked()
+	a.s.Backup = a.backupCB.Checked()
+}
+
+func (a *app) options() CleanOptions {
+	a.captureOptions()
+	return CleanOptions{Overwrite: a.s.Overwrite, Backup: a.s.Backup}
+}
+
+// ---------- status helpers ----------
+
+func (a *app) setStatus(s string) { a.status.SetText(s) }
+
+func (a *app) setBusy(b bool) {
+	a.busy = b
+	a.scanPB.SetEnabled(!b)
+	a.stopPB.SetEnabled(b)
+	a.cleanPB.SetEnabled(!b && a.tickedCount() > 0)
+	a.rootsLB.SetEnabled(!b)
+	a.pathLE.SetEnabled(!b)
+	for _, pb := range a.rootBtns {
+		pb.SetEnabled(!b)
+	}
+	for _, pb := range a.tickBtns {
+		pb.SetEnabled(!b)
+	}
+	a.table.SetEnabled(!b)
+	a.recursiveCB.SetEnabled(!b)
+	a.overwriteRB.SetEnabled(!b)
+	a.copiesRB.SetEnabled(!b)
+	a.backupCB.SetEnabled(!b && a.overwriteRB.Checked())
+}
+
+func (a *app) tickedCount() int {
+	n := 0
+	for _, h := range a.model.hits {
+		if h.Remove && h.State == "" {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *app) updateSummary() {
+	var promo, check, ticked, removed, failed int
+	files := map[*FileReport]bool{}
+	doneFiles := map[*FileReport]bool{}
+	for _, h := range a.model.hits {
+		if h.State != "" {
+			switch {
+			case strings.HasPrefix(h.State, "removed"):
+				removed++
+				doneFiles[h.File] = true
+			case strings.HasPrefix(h.State, "error"):
+				failed++
+			}
+			continue
+		}
+		if h.Verdict == Promo {
+			promo++
+		} else {
+			check++
+		}
+		if h.Remove {
+			ticked++
+			files[h.File] = true
+		}
+	}
+	pending := fmt.Sprintf("%d promo + %d to check  ·  %d ticked in %d file(s) will be removed", promo, check, ticked, len(files))
+	switch {
+	case len(a.model.hits) == 0:
+		a.summary.SetText("Nothing to remove.")
+	case removed == 0 && failed == 0:
+		a.summary.SetText(pending)
+	default:
+		done := fmt.Sprintf("Done: %d cue(s) removed from %d file(s)", removed, len(doneFiles))
+		if failed > 0 {
+			done += fmt.Sprintf("  ·  %d cue(s) NOT removed because of errors (red rows, details in the Log tab)", failed)
+		}
+		if promo+check > 0 {
+			done += "  ·  still listed: " + pending
+		}
+		a.summary.SetText(done)
+	}
+	if ticked > 0 {
+		a.cleanPB.SetText(fmt.Sprintf("Clean %d ticked cue(s)", ticked))
+	} else {
+		a.cleanPB.SetText("Clean ticked cues")
+	}
+	if !a.busy {
+		a.cleanPB.SetEnabled(ticked > 0)
+	}
+}
+
+func (a *app) tick(f func(*Hit) bool) {
+	if a.busy {
+		return
+	}
+	for _, h := range a.model.hits {
+		if h.State == "" {
+			h.Remove = f(h)
+		}
+	}
+	if n := len(a.model.hits); n > 0 {
+		a.model.PublishRowsChanged(0, n-1)
+	}
+	a.updateSummary()
+}
+
+// invalidatePreview: folders or options changed, so the old preview no longer
+// matches what Clean would do.
+func (a *app) invalidatePreview() {
+	if a.busy || (a.reports == nil && len(a.model.hits) == 0) {
+		return
+	}
+	a.reports = nil
+	a.model.hits = nil
+	a.model.PublishRowsReset()
+	a.updateSummary()
+	a.summary.SetText("Folders or options changed — press Scan & preview again.")
+}
+
+func (a *app) showHitFile() {
+	i := a.table.CurrentIndex()
+	if i < 0 || i >= len(a.model.hits) {
+		return
+	}
+	p := a.model.hits[i].File.Path
+	cmd := exec.Command("explorer")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer /select,"` + p + `"`}
+	cmd.Start()
+}
+
+func (a *app) logAppend(s string) {
+	a.mw.Synchronize(func() { a.logTE.AppendText(strings.ReplaceAll(s, "\n", "\r\n")) })
+}
+
+// ---------- scan ----------
+
+func (a *app) scan() {
+	if a.busy {
+		return
+	}
+	if len(a.s.Roots) == 0 {
+		a.setStatus("Add at least one folder first (Add folder…, Network / NAS…, type a path, or drag and drop).")
+		a.tabs.SetCurrentIndex(0)
+		a.summary.SetText("Step 1 first: add a folder to scan (Add folder…, paste a path below the list, or drag one here).")
+		a.pathLE.SetFocus()
+		return
+	}
+	a.captureOptions()
+	a.s.save()
+	roots := append([]string{}, a.s.Roots...)
+	recursive := a.s.Recursive
+	a.cancel.Store(false)
+	a.model.hits = nil
+	a.model.roots = roots
+	a.model.PublishRowsReset()
+	a.logTE.SetText("")
+	a.tabs.SetCurrentIndex(0)
+	a.setBusy(true)
+	a.progress.SetValue(0)
+	a.setStatus("Listing subtitle files …")
+
+	go func() {
+		defer a.workerRecover()
+		lw := &logWriter{emit: a.logAppend}
+		lw.Printf("%s\n", header("PREVIEW (nothing changed yet)"))
+		files, hidden, errs := Collect(roots, recursive, a.cancel.Load)
+		for _, e := range errs {
+			lw.Printf("  ERROR  %v\n", e)
+		}
+		for _, h := range hidden {
+			lw.Printf("  HIDDEN %s  (not scanned: hidden file)\n", relName(roots, h))
+		}
+		a.mw.Synchronize(func() {
+			a.progress.SetRange(0, max(1, len(files)))
+			a.setStatus(fmt.Sprintf("Found %d subtitle files, scanning …", len(files)))
+		})
+		var reports []*FileReport
+		var hits []*Hit
+		last := time.Now()
+		for i, f := range files {
+			if a.cancel.Load() {
+				lw.Printf("  STOPPED by user after %d files\n", i)
+				break
+			}
+			fr := ScanFile(f)
+			reports = append(reports, fr)
+			hits = append(hits, fr.Hits...)
+			rel := relName(roots, f)
+			switch {
+			case fr.Err != nil:
+				lw.Printf("  ERROR  %s: %v\n", rel, fr.Err)
+			case fr.Skipped != "":
+				lw.Printf("  SKIP   %s: %s\n", rel, fr.Skipped)
+			}
+			for _, h := range fr.Hits {
+				tag := "PROMO"
+				if h.Verdict == Suspect {
+					tag = "CHECK"
+				}
+				lw.Printf("  %s  %s  #%d %s  %s  [%s]\n", tag, rel, h.Cue.Index+1, h.Cue.Time, short(h.Cue.Text, 80), h.Reason)
+			}
+			if time.Since(last) > 80*time.Millisecond || i == len(files)-1 {
+				last = time.Now()
+				n, name := i+1, rel
+				a.mw.Synchronize(func() {
+					a.progress.SetValue(n)
+					a.setStatus(fmt.Sprintf("Scanning %d / %d   %s", n, len(files), name))
+				})
+			}
+		}
+		var promo, check, skipped int
+		var skipNotes []string
+		pfiles := map[*FileReport]bool{}
+		for _, fr := range reports {
+			if fr.Skipped != "" || fr.Err != nil {
+				skipped++
+				why := fr.Skipped
+				if fr.Err != nil {
+					why = fr.Err.Error()
+				}
+				if len(skipNotes) < 2 {
+					skipNotes = append(skipNotes, filepath.Base(fr.Path)+": "+why)
+				}
+			}
+			for _, h := range fr.Hits {
+				if h.Verdict == Promo {
+					promo++
+					pfiles[fr] = true
+				} else {
+					check++
+				}
+			}
+		}
+		skippedTxt := fmt.Sprintf("%d skipped", skipped)
+		if skipped > 0 {
+			skippedTxt += " (" + strings.Join(skipNotes, "; ")
+			if skipped > len(skipNotes) {
+				skippedTxt += "; more in the Log tab"
+			}
+			skippedTxt += ")"
+		}
+		breakdown := extBreakdown(reports)
+		lw.Printf("\nSubtitle files found: %d  (%s)   hidden files not scanned: %d\n", len(reports), breakdown, len(hidden))
+		msg := fmt.Sprintf("Scanned %d files (%s): %d promo cue(s) in %d file(s) ticked for removal, %d to check (unticked), %s, %d hidden not scanned. Untick anything you want to keep, then press Clean.",
+			len(reports), breakdown, promo, len(pfiles), check, skippedTxt, len(hidden))
+		if len(hits) == 0 {
+			msg = fmt.Sprintf("Scanned %d files (%s): nothing to remove. %s, %d hidden not scanned.", len(reports), breakdown, skippedTxt, len(hidden))
+		}
+		lw.Printf("\n%s\n", msg)
+		a.mw.Synchronize(func() {
+			a.reports = reports
+			a.scanRoots = roots
+			a.model.hits = hits
+			a.model.PublishRowsReset()
+			a.setBusy(false)
+			a.updateSummary()
+			a.setStatus(msg)
+			if a.closeWhenDone {
+				a.mw.Close()
+			}
+		})
+	}()
+}
+
+// ---------- clean ----------
+
+func (a *app) clean() {
+	if a.busy {
+		return
+	}
+	ticked := a.tickedCount()
+	if ticked == 0 {
+		a.setStatus("Nothing ticked.")
+		return
+	}
+	o := a.options()
+	a.s.save()
+	reports := a.reports
+	roots := a.scanRoots
+	a.cancel.Store(false)
+	a.setBusy(true)
+	a.tabs.SetCurrentIndex(0) // stay on Preview: each row turns into "removed ✓" as it is done
+	var todo []*FileReport
+	for _, fr := range reports {
+		if fr.Result != "" {
+			continue
+		}
+		for _, h := range fr.Hits {
+			if h.Remove {
+				todo = append(todo, fr)
+				break
+			}
+		}
+	}
+	a.progress.SetRange(0, max(1, len(todo)))
+	a.progress.SetValue(0)
+
+	go func() {
+		defer a.workerRecover()
+		lw := &logWriter{emit: a.logAppend}
+		lw.Printf("\n%s\n", header(modeName(o)))
+		var fixed []string
+		var cues, errs int
+		curRoot := ""
+		for i, fr := range todo {
+			if a.cancel.Load() {
+				lw.Printf("  STOPPED by user, %d file(s) left untouched\n", len(todo)-i)
+				break
+			}
+			if r := rootOf(roots, fr.Path); r != curRoot {
+				curRoot = r
+				lw.Printf("== %s\n", r)
+			}
+			rel := relName(roots, fr.Path)
+			n, err := CleanFile(fr, o)
+			if err != nil {
+				errs++
+				lw.Printf("  ERROR  %s: %v\n", rel, err)
+			} else {
+				cues += n
+				fixed = append(fixed, fmt.Sprintf("%s  [%d promo cue(s) removed]", fr.Path, n))
+				lw.Printf("  FIXED  %s  [%d promo cue(s) removed]\n", rel, n)
+			}
+			n1, name, f, cerr := i+1, rel, fr, err
+			a.mw.Synchronize(func() {
+				// table state is only touched on the UI thread
+				if cerr != nil {
+					f.Result = "error"
+					for _, h := range f.Hits {
+						h.State = "error: " + cerr.Error()
+					}
+				} else {
+					f.Result = "fixed"
+					for _, h := range f.Hits {
+						switch {
+						case h.Remove && o.Overwrite:
+							h.State = "removed ✓"
+						case h.Remove:
+							h.State = "removed in .clean copy ✓"
+						default:
+							h.State = "kept"
+						}
+					}
+				}
+				a.progress.SetValue(n1)
+				a.setStatus(fmt.Sprintf("Cleaning %d / %d   %s", n1, len(todo), name))
+			})
+		}
+		// summary in the same shape as v0.1
+		var checks []string
+		checkFiles := map[*FileReport]bool{}
+		skipped := 0
+		for _, fr := range reports {
+			if fr.Skipped != "" || fr.Err != nil {
+				skipped++
+			}
+			for _, h := range fr.Hits {
+				if !h.Remove {
+					checks = append(checks, fmt.Sprintf("  %s  #%d %s  %s  [%s]", fr.Path, h.Cue.Index+1, h.Cue.Time, short(h.Cue.Text, 80), h.Reason))
+					checkFiles[fr] = true
+				}
+			}
+		}
+		lw.Printf("\n\n================ SUMMARY — SRT Cleaner v%s ================\n\n", appVersion)
+		lw.Printf("FIXED — %d files, %d promo cues removed\n", len(fixed), cues)
+		for _, f := range fixed {
+			lw.Printf("  %s\n", f)
+		}
+		lw.Printf("\nCHECK — %d cues left in %d files (NOT changed; review by eye)\n", len(checks), len(checkFiles))
+		for _, c := range checks {
+			lw.Printf("%s\n", c)
+		}
+		if errs > 0 {
+			lw.Printf("\nERRORS — %d file(s) could not be written (see above)\n", errs)
+		}
+		done := fmt.Sprintf("Done: %d subtitle files scanned, cleaned %d files (%d promo cues), %d skipped, %d errors, %d cues left unticked.",
+			len(reports), len(fixed), cues, skipped, errs, len(checks))
+		lw.Printf("\n%s\n", done)
+		saved := lw.save()
+		a.mw.Synchronize(func() {
+			a.model.PublishRowsReset()
+			a.setBusy(false)
+			a.updateSummary()
+			if saved != "" {
+				done += "  Log saved to " + saved
+			}
+			a.setStatus(done)
+			if a.closeWhenDone {
+				a.mw.Close()
+			}
+		})
+	}()
+}
+
+// ---------- network browser ----------
+
+// browseNetwork: one dialog, pre-filled with the last server and connected
+// automatically. Select one or more shares/folders and press Add (or Enter).
+// Double-click goes into a folder. Windows' login box appears if needed.
+func (a *app) browseNetwork(server string) {
+	var (
+		dlg                             *walk.Dialog
+		serverCB                        *walk.ComboBox
+		locLbl, hintLbl                 *walk.Label
+		lb                              *walk.ListBox
+		addPB, addHerePB, upPB, closePB *walk.PushButton
+		cur                             string // \\server or \\server\share\…
+		items                           []string
+		loading, closed                 bool
+		dm                              = &rootsModel{}
+		servers                         = append([]string{}, a.s.Servers...)
+	)
+	depth := func(p string) int { return len(strings.Split(strings.Trim(p, `\`), `\`)) } // 1 = server
+	var load func(path string)
+	load = func(path string) {
+		if loading {
+			return
+		}
+		loading = true
+		lb.SetEnabled(false)
+		hintLbl.SetText("Opening " + path + " …")
+		go func() {
+			defer a.workerRecover()
+			var names []string
+			var err error
+			list := func() {
+				if depth(path) == 1 {
+					names, err = listShares(strings.Trim(path, `\`))
+				} else {
+					names, err = listSubdirs(path)
+				}
+			}
+			list()
+			if err != nil && needsLogin(err) {
+				ok := make(chan bool, 1)
+				dlg.Synchronize(func() {
+					if closed {
+						ok <- false
+						return
+					}
+					hintLbl.SetText("Windows is asking for your NAS user name and password …")
+					cancelled, lerr := promptLogin(uintptr(dlg.Handle()), path)
+					if lerr != nil {
+						err = lerr
+					}
+					ok <- !cancelled && lerr == nil
+				})
+				if <-ok {
+					list()
+				}
+			}
+			dlg.Synchronize(func() {
+				loading = false
+				if closed {
+					return
+				}
+				lb.SetEnabled(true)
+				if err != nil {
+					hintLbl.SetText("Could not open " + path + ": " + friendlyNetErr(err))
+					return
+				}
+				cur, items = path, names
+				lb.SendMessage(win.LB_SETSEL, 0, ^uintptr(0)) // clear selection before the list changes
+				dm.items = append([]string{}, names...)
+				dm.PublishItemsReset()
+				locLbl.SetText(cur)
+				upPB.SetEnabled(depth(cur) > 1)
+				addHerePB.SetEnabled(depth(cur) > 1)
+				if depth(cur) == 1 {
+					a.s.rememberServer(strings.Trim(cur, `\`))
+					a.s.save()
+					hintLbl.SetText(fmt.Sprintf("%d share(s). Select one or more and press Add, or double-click to go inside.", len(names)))
+				} else {
+					hintLbl.SetText(fmt.Sprintf("%d folder(s). Select and press Add, double-click to go inside, or add this whole folder.", len(names)))
+				}
+				if len(names) > 0 {
+					lb.SendMessage(win.LB_SETSEL, 1, 0) // select the first item
+				}
+				lb.SetFocus()
+			})
+		}()
+	}
+	connectTo := func(name string) {
+		if dlg == nil || hintLbl == nil || serverCB == nil || loading || closed {
+			return
+		}
+		srv := strings.Trim(cleanPath(name), `\`)
+		if srv == "" {
+			hintLbl.SetText("Type the server name or its IP address.")
+			return
+		}
+		load(`\\` + srv)
+	}
+	connect := func() { connectTo(serverCB.Text()) }
+	addSelected := func() {
+		if loading {
+			return
+		}
+		if cur == "" || !strings.EqualFold(strings.Split(strings.Trim(cur, `\`), `\`)[0], strings.Split(strings.Trim(cleanPath(serverCB.Text()), `\`), `\`)[0]) {
+			connect()
+			return
+		}
+		sel := lb.SelectedIndexes()
+		if len(sel) == 0 {
+			hintLbl.SetText("Select one or more items first (Ctrl+click for several).")
+			return
+		}
+		n := 0
+		for _, i := range sel {
+			if i < len(items) && a.addRoot(cur+`\`+items[i]) {
+				n++
+			}
+		}
+		a.setStatus(fmt.Sprintf("Added %d network folder(s).", n))
+		dlg.Accept()
+	}
+	err := Dialog{
+		AssignTo:      &dlg,
+		Title:         "Network / NAS",
+		MinSize:       Size{Width: 560, Height: 480},
+		Size:          Size{Width: 620, Height: 540},
+		Layout:        VBox{},
+		DefaultButton: &addPB,
+		CancelButton:  &closePB,
+		Children: []Widget{
+			Composite{
+				Layout: HBox{MarginsZero: true},
+				Children: []Widget{
+					Label{Text: "NAS / server:"},
+					ComboBox{AssignTo: &serverCB, Editable: true, Model: servers, StretchFactor: 1,
+						OnCurrentIndexChanged: a.guard(func() {
+							// use the picked entry itself: the edit text is not updated yet
+							if i := serverCB.CurrentIndex(); i >= 0 && i < len(servers) {
+								connectTo(servers[i])
+							}
+						})},
+					PushButton{Text: "Connect", OnClicked: a.guard(connect)},
+				},
+			},
+			Composite{
+				Layout: HBox{MarginsZero: true},
+				Children: []Widget{
+					PushButton{AssignTo: &upPB, Text: "▲ Up", Enabled: false, OnClicked: a.guard(func() {
+						parts := strings.Split(strings.Trim(cur, `\`), `\`)
+						if len(parts) > 1 {
+							load(`\\` + strings.Join(parts[:len(parts)-1], `\`))
+						}
+					})},
+					Label{AssignTo: &locLbl, Text: "(not connected)", EllipsisMode: EllipsisPath},
+				},
+			},
+			ListBox{AssignTo: &lb, MultiSelection: true, Model: dm, OnItemActivated: a.guard(func() {
+				i := caretIndex(lb)
+				if i >= 0 && i < len(items) {
+					load(cur + `\` + items[i])
+				}
+			})},
+			Label{AssignTo: &hintLbl, Text: " ", EllipsisMode: EllipsisEnd},
+			Composite{
+				Layout: HBox{MarginsZero: true},
+				Children: []Widget{
+					PushButton{AssignTo: &addHerePB, Text: "Add this whole folder", Enabled: false, OnClicked: a.guard(func() {
+						if cur != "" && depth(cur) > 1 {
+							a.addRoot(cur)
+							a.setStatus("Added " + cur)
+							dlg.Accept()
+						}
+					})},
+					HSpacer{},
+					PushButton{AssignTo: &addPB, Text: "Add selected", MinSize: Size{Width: 120}, OnClicked: a.guard(addSelected)},
+					PushButton{AssignTo: &closePB, Text: "Close", OnClicked: func() { dlg.Cancel() }},
+				},
+			},
+		},
+	}.Create(a.mw)
+	if err != nil {
+		walk.MsgBox(a.mw, "SRT Cleaner", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	dlg.Closing().Attach(func(canceled *bool, reason walk.CloseReason) { closed = true })
+	serverCB.SetText(server)
+	if server != "" {
+		load(`\\` + strings.Trim(server, `\`))
+	} else {
+		hintLbl.SetText("Type the server name or IP address and press Connect.")
+	}
+	dlg.Run()
+	closed = true
+}
+
+// caretIndex: the focused item of a multi-selection ListBox (LB_GETCURSEL is not valid there).
+func caretIndex(lb *walk.ListBox) int {
+	return int(int32(lb.SendMessage(win.LB_GETCARETINDEX, 0, 0)))
+}
+
+// ---------- crash safety net ----------
+
+// guard runs a UI handler and turns a panic into a message instead of a crash.
+func (a *app) guard(f func()) func() {
+	return func() {
+		defer func() {
+			if r := recover(); r != nil {
+				a.reportCrash(r, string(debug.Stack()))
+			}
+		}()
+		f()
+	}
+}
+
+// workerRecover is deferred at the top of every background goroutine.
+func (a *app) workerRecover() {
+	if r := recover(); r != nil {
+		stack := string(debug.Stack())
+		a.mw.Synchronize(func() {
+			a.setBusy(false)
+			a.reportCrash(r, stack)
+		})
+	}
+}
+
+func (a *app) reportCrash(r interface{}, stack string) {
+	where := ""
+	text := fmt.Sprintf("SRT Cleaner v%s  %s\n%v\n\n%s\n", appVersion, time.Now().Format("2006-01-02 15:04:05"), r, stack)
+	p := filepath.Join(dataDir(), "srtclean-crash.log")
+	if f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		f.WriteString(text)
+		f.Close()
+		where = p
+	}
+	walk.MsgBox(a.mw, "SRT Cleaner", fmt.Sprintf("Something went wrong, but the app kept running.\n\n%v\n\nDetails were saved to:\n%s", r, where), walk.MsgBoxIconWarning)
+}

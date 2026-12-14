@@ -1,0 +1,9 @@
+*.exe
+srtclean-cli
+/srt-cleaner
+settings.json
+settings.json.tmp
+srtclean.log
+srtclean-crash.log
+portable.txt
+testdata/samples/
