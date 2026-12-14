@@ -67,6 +67,9 @@ type hitModel struct {
 func (m *hitModel) RowCount() int { return len(m.hits) }
 
 func (m *hitModel) Value(row, col int) interface{} {
+	if row < 0 || row >= len(m.hits) {
+		return ""
+	}
 	h := m.hits[row]
 	switch col {
 	case 0:
@@ -91,9 +94,14 @@ func (m *hitModel) Value(row, col int) interface{} {
 
 // Checked: rows that are already done show no tick, so the boxes always match
 // the "N ticked" count in the header.
-func (m *hitModel) Checked(row int) bool { return m.hits[row].Remove && m.hits[row].State == "" }
+func (m *hitModel) Checked(row int) bool {
+	return row >= 0 && row < len(m.hits) && m.hits[row].Remove && m.hits[row].State == ""
+}
 
 func (m *hitModel) SetChecked(row int, checked bool) error {
+	if row < 0 || row >= len(m.hits) {
+		return nil
+	}
 	if m.hits[row].State == "" {
 		m.hits[row].Remove = checked
 	}

@@ -41,7 +41,7 @@ var promoRules = []rule{
 	r(`\b(use|enter|with)\s+(the\s+|my\s+|our\s+)?promo\s*code\b|promo\s*code\s*:|\b1xbet\b|\bbet365\b|\bmelbet\b|\bt\.me/|\btelegram\s*:`, "advert / betting / telegram"),
 	// streaming-service info cards ("More information at www.wannatalkaboutit.com"), in any language
 	r(`wannatalkaboutit\s*\.\s*com`, "info-card link"),
-	r(`(\bmore|\bm[áa]s|\bmais|\bplus\s+d\W|\bweitere|\bmehr|\bmaggiori|\bulteriori|\bmeer|\bmere?|\bwi[ęe]cej|\bv[íi]ce|\bdaha\s+fazla)\s+(info|bilgi)\S*\s.{0,40}(https?://|\bwww\.|\.(com|org|net)\b)`, moreInfoReason),
+	r(`(\bmore|\bm[áa]s|\bmais|\bplus\s+d['’]\s*|\bweitere|\bmehr|\bmaggiori|\bulteriori|\bmeer|\bmere?|\bwi[ęe]cej|\bv[íi]ce|\bdaha\s+fazla)\s*(info|bilgi)\S*\s.{0,40}(https?://|\bwww\.|\.(com|org|net)\b)`, moreInfoReason),
 	// credit lines (start of cue)
 	r(`^\W*(english\s+)?(subtitles?\s+(translations?|production)|subtitles?|subs?|captions?|closed\s+captions?|captioning|translations?|translated|transcripts?|transcribed|sync(ed|hronized|hronised)?|re-?sync(ed)?|timing|timed|corrected|corrections|subedit(ed)?|ripped|encoded|re-?encoded|proofread|retail\s+subs?)(\s+(and|&|/)\s+\w+)?\s+by\b\s*:?`, "credit line"),
 	r(`^\W*(english\s+)?(subtitles|subs|srt|captions|closed\s+captions?|captioning|sync(ed)?|re-?sync(ed)?|ripped|encoded)\s*:\s*\S.{0,30}$`, "credit label"),
@@ -59,7 +59,9 @@ var suspectRules = []rule{
 var (
 	tagRe   = regexp.MustCompile(`<[^>]*>|\{[^}]*\}`)
 	spaceRe = regexp.MustCompile(`\s+`)
-	emailRe = regexp.MustCompile(`(?i)[^\s@:;,<>()]+@[a-z0-9-]+(\.[a-z0-9-]+)+`)
+	// Go's (?i) does not fold the Turkish İ and ı to i, so "BİLGİ" would not match "bilgi"
+	turkishI = strings.NewReplacer("İ", "I", "ı", "i")
+	emailRe  = regexp.MustCompile(`(?i)[^\s@:;,<>()]+@[a-z0-9-]+(\.[a-z0-9-]+)+`)
 )
 
 // plainText removes formatting tags (<i>, {\an8}, ASS overrides, \N) so rules see the words only.
@@ -84,6 +86,7 @@ func Classify(text string) (Verdict, string) {
 	if v, why, ok := customRules.Load().match(t); ok {
 		return v, why
 	}
+	t = turkishI.Replace(t)
 	for _, ru := range promoRules {
 		if ru.re.MatchString(t) {
 			return Promo, ru.reason

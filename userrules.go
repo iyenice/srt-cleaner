@@ -111,9 +111,6 @@ func addUserRule(kind, phrase string) (*UserRules, error) {
 	if len([]rune(phrase)) < minPhraseLen {
 		return nil, fmt.Errorf("the text is too short: use at least %d characters, so the rule cannot match ordinary dialogue", minPhraseLen)
 	}
-	if strings.ContainsAny(phrase, "\r\n") {
-		return nil, fmt.Errorf("the text must be a single line")
-	}
 	p := rulesPath()
 	prev, err := os.ReadFile(p)
 	if err != nil && !os.IsNotExist(err) {

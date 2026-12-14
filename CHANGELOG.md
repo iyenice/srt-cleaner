@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 (2026-12-15)
+
+Fixes from a full code review:
+- French "plus d'informations sur www…" info cards were not recognised (the rule expected a space after the apostrophe). Both ' and ’ now work.
+- Turkish upper-case cards ("DAHA FAZLA BİLGİ İÇİN WWW…") were not recognised: Go's case-insensitive matching does not treat İ/ı as i. Text is now folded before the built-in rules run.
+- Text after a blank line inside a cue is now part of that cue. Before, removing such a promo cue left its second half in the file as loose text, and that text was never checked.
+- The preview table checks row numbers before reading a row, like the folder list already did, so a stale row request after a refresh cannot crash the app.
+- Removed a check in the rule dialog that could never trigger.
+
 ## 0.4 (2026-12-14)
 
 - Your own rules: right-click a row in the preview and choose "Always remove lines like this…" or "Never flag lines like this…". The app proposes the text (the site name for link rows, otherwise the whole line) and you can shorten it before saving.

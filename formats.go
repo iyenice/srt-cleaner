@@ -187,6 +187,9 @@ func (d *Doc) parseBlocks(s string) {
 			}
 		}
 		vttHeader := d.Format == "vtt" && strings.HasPrefix(lines[0], "WEBVTT")
+		if len(times) == 0 && d.attachToLastCue(blk, lines) {
+			continue
+		}
 		if len(times) == 0 || (times[0] > 2 && !vttHeader) {
 			d.parts = append(d.parts, part{raw: blk, cue: -1, lines: lines})
 			continue
@@ -227,6 +230,32 @@ func (d *Doc) parseBlocks(s string) {
 			d.addCue(strings.Join(cl, "\n"), cl, times[k]-starts[k])
 		}
 	}
+}
+
+// attachToLastCue: a block with no timing line right after a cue is the rest of
+// that cue's text, split off by a blank line inside the cue. It is checked and
+// dropped together with its cue, so removing a promo cue never leaves its
+// second half behind as loose text. VTT NOTE/STYLE/REGION blocks stay apart.
+func (d *Doc) attachToLastCue(raw string, lines []string) bool {
+	if len(d.parts) == 0 {
+		return false
+	}
+	last := &d.parts[len(d.parts)-1]
+	if last.cue < 0 {
+		return false
+	}
+	if d.Format == "vtt" {
+		first := strings.TrimSpace(lines[0])
+		for _, kw := range []string{"NOTE", "STYLE", "REGION", "WEBVTT"} {
+			if strings.HasPrefix(first, kw) {
+				return false
+			}
+		}
+	}
+	last.lines = append(append(append([]string{}, last.lines...), ""), lines...)
+	last.raw += "\n\n" + raw
+	d.Cues[last.cue].Text += "\n\n" + strings.Join(lines, "\n")
+	return true
 }
 
 func (d *Doc) addCue(raw string, lines []string, ti int) {
