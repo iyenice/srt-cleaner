@@ -263,9 +263,28 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 		}
 	}
 	tmp := target + ".srtclean-tmp"
+	// a leftover from an earlier interrupted save may hold the only copy of an
+	// original: never overwrite or delete it, let the user look first
+	for _, p := range []string{tmp, target + ".srtclean-old"} {
+		if _, err := os.Lstat(p); err == nil {
+			return 0, fmt.Errorf("%w: %s is left over from an interrupted save; check it, then delete it", errUnsafe, filepath.Base(p))
+		}
+	}
 	if err := writeSynced(tmp, out); err != nil {
 		os.Remove(tmp)
 		return 0, err
+	}
+	if err := hook("written"); err != nil {
+		os.Remove(tmp)
+		return 0, err
+	}
+	// last look: someone may have saved the file while it was being cleaned
+	if nst, err := os.Stat(fr.Path); err != nil || nst.Size() != st.Size() || !nst.ModTime().Equal(st.ModTime()) {
+		os.Remove(tmp)
+		if err != nil {
+			return 0, err
+		}
+		return 0, errFileChanged
 	}
 	if err := replaceFile(tmp, target); err != nil {
 		if _, serr := os.Stat(target); serr == nil {
@@ -337,14 +356,19 @@ func writeSynced(p string, b []byte) error {
 // rename-over-existing; the fallback moves the original aside first and puts
 // it back if anything fails, so a file is never lost.
 func replaceFile(tmp, target string) error {
-	if err := os.Rename(tmp, target); err == nil {
-		return nil
+	if err := hook("replace"); err == nil {
+		if err := os.Rename(tmp, target); err == nil {
+			return nil
+		}
 	}
 	old := target + ".srtclean-old"
 	if err := os.Rename(target, old); err != nil {
 		if os.IsNotExist(err) {
 			return os.Rename(tmp, target)
 		}
+		return err
+	}
+	if err := hook("aside"); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, target); err != nil {
@@ -355,6 +379,18 @@ func replaceFile(tmp, target string) error {
 	}
 	os.Remove(old)
 	return nil
+}
+
+// testHook lets the Windows qualification tests stop a save at a given stage
+// (written, replace, aside), as a crash or a failing rename would. It is
+// always nil in the app.
+var testHook func(stage string) error
+
+func hook(stage string) error {
+	if testHook == nil {
+		return nil
+	}
+	return testHook(stage)
 }
 
 // positional: reasons that only count as promo near the start or end of a file.

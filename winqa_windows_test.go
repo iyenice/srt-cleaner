@@ -1,0 +1,250 @@
+//go:build windows
+
+package main
+
+// Windows qualification of the save path on a real NTFS disk. Runs only when
+// SRTCLEAN_WINQA names a scratch folder; every case logs SHA-256 hashes so the
+// result does not rely on the app's own messages.
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+)
+
+func winqaDir(t *testing.T) string {
+	root := os.Getenv("SRTCLEAN_WINQA")
+	if root == "" {
+		t.Skip("set SRTCLEAN_WINQA to a scratch folder")
+	}
+	d := filepath.Join(root, strings.ReplaceAll(t.Name(), "/", "_"))
+	os.RemoveAll(d)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func sum(t *testing.T, p string) string {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "missing (" + err.Error() + ")"
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+var cleanedSRT = "1\r\n00:00:08,000 --> 00:00:09,000\r\nHello there.\r\n"
+
+func setup(t *testing.T, dir, name string) (string, *FileReport, string) {
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(promoSRT), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fr := ScanFile(p)
+	if len(fr.Hits) != 1 {
+		t.Fatalf("setup hits: %+v", fr.Hits)
+	}
+	return p, fr, sum(t, p)
+}
+
+func noLeftovers(t *testing.T, p string) {
+	for _, s := range []string{".srtclean-tmp", ".srtclean-old"} {
+		if _, err := os.Stat(p + s); err == nil {
+			t.Errorf("left behind: %s", filepath.Base(p+s))
+		}
+	}
+}
+
+func lockFile(t *testing.T, p string, share uint32) syscall.Handle {
+	name, _ := syscall.UTF16PtrFromString(p)
+	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, share, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestWinLockedExclusive(t *testing.T) {
+	p, fr, before := setup(t, winqaDir(t), "locked.srt")
+	h := lockFile(t, p, 0) // no sharing: like a player or editor holding it open
+	_, err := CleanFile(fr, CleanOptions{Overwrite: true})
+	syscall.CloseHandle(h)
+	t.Logf("err=%v final=%v sha before=%s after=%s", err, finalErr(err), before, sum(t, p))
+	if err == nil || finalErr(err) || sum(t, p) != before {
+		t.Fatal("want a retryable error and an unchanged file")
+	}
+	noLeftovers(t, p)
+	if n, err := CleanFile(fr, CleanOptions{Overwrite: true}); err != nil || n != 1 || sum(t, p) != sha(cleanedSRT) {
+		t.Fatalf("retry after unlock: %d %v", n, err)
+	}
+}
+
+func TestWinLockedReadShared(t *testing.T) {
+	p, fr, before := setup(t, winqaDir(t), "shared.srt")
+	h := lockFile(t, p, syscall.FILE_SHARE_READ) // readers allowed, rename/delete not
+	_, err := CleanFile(fr, CleanOptions{Overwrite: true})
+	syscall.CloseHandle(h)
+	t.Logf("err=%v final=%v sha before=%s after=%s", err, finalErr(err), before, sum(t, p))
+	if err == nil || finalErr(err) || sum(t, p) != before {
+		t.Fatal("want a retryable error and an unchanged file")
+	}
+	noLeftovers(t, p)
+}
+
+func TestWinReadOnlyAttribute(t *testing.T) {
+	p, fr, before := setup(t, winqaDir(t), "readonly.srt")
+	name, _ := syscall.UTF16PtrFromString(p)
+	syscall.SetFileAttributes(name, syscall.FILE_ATTRIBUTE_READONLY)
+	_, err := CleanFile(fr, CleanOptions{Overwrite: true})
+	attr, _ := syscall.GetFileAttributes(name)
+	t.Logf("err=%v attrs=%#x sha before=%s after=%s", err, attr, before, sum(t, p))
+	syscall.SetFileAttributes(name, syscall.FILE_ATTRIBUTE_NORMAL)
+	if !errors.Is(err, errReadOnly) || attr&syscall.FILE_ATTRIBUTE_READONLY == 0 || sum(t, p) != before {
+		t.Fatal("read-only file must be refused and keep its attribute")
+	}
+	noLeftovers(t, p)
+}
+
+func TestWinFolderWriteDenied(t *testing.T) {
+	dir := filepath.Join(winqaDir(t), "denied")
+	os.MkdirAll(dir, 0o755)
+	p, fr, before := setup(t, dir, "denied.srt")
+	user, _ := exec.Command("whoami").Output()
+	u := strings.TrimSpace(string(user))
+	// deny creating files in the folder (the temp file), for this user only
+	out, err := exec.Command("icacls", dir, "/deny", u+":(WD,AD)").CombinedOutput()
+	if err != nil {
+		t.Fatalf("icacls: %v %s", err, out)
+	}
+	_, cerr := CleanFile(fr, CleanOptions{Overwrite: true})
+	exec.Command("icacls", dir, "/remove:d", u).Run()
+	t.Logf("err=%v final=%v sha before=%s after=%s", cerr, finalErr(cerr), before, sum(t, p))
+	if cerr == nil || sum(t, p) != before {
+		t.Fatal("want an error and an unchanged file")
+	}
+	noLeftovers(t, p)
+}
+
+func sha(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+// TestWinChild is the crashing child process for the crash tests.
+func TestWinChild(t *testing.T) {
+	p, stage := os.Getenv("WINQA_CHILD_FILE"), os.Getenv("WINQA_CHILD_STAGE")
+	if p == "" {
+		t.Skip("child only")
+	}
+	fr := ScanFile(p)
+	testHook = func(s string) error {
+		if s == "replace" && stage == "aside" {
+			return errors.New("force the fallback path")
+		}
+		if s == stage {
+			os.Exit(3) // the app dies here, no cleanup
+		}
+		return nil
+	}
+	CleanFile(fr, CleanOptions{Overwrite: true})
+}
+
+func crashAt(t *testing.T, stage string) (string, string) {
+	p, _, before := setup(t, winqaDir(t), "crash-"+stage+".srt")
+	cmd := exec.Command(os.Args[0], "-test.run", "^TestWinChild$")
+	cmd.Env = append(os.Environ(), "WINQA_CHILD_FILE="+p, "WINQA_CHILD_STAGE="+stage)
+	err := cmd.Run()
+	t.Logf("child exit: %v", err)
+	return p, before
+}
+
+func TestWinCrashBeforeReplace(t *testing.T) {
+	p, before := crashAt(t, "written")
+	t.Logf("original sha before=%s after=%s; temp file sha=%s", before, sum(t, p), sum(t, p+".srtclean-tmp"))
+	if sum(t, p) != before {
+		t.Fatal("original changed by a crash before the swap")
+	}
+	_, _, errs := Collect([]string{filepath.Dir(p)}, true, nil)
+	t.Logf("next scan reports: %v", errs)
+	if len(errs) == 0 {
+		t.Error("leftover not reported by the next scan")
+	}
+	if _, err := CleanFile(ScanFile(p), CleanOptions{Overwrite: true}); !errors.Is(err, errUnsafe) {
+		t.Errorf("clean with a leftover present must be refused, got %v", err)
+	}
+}
+
+func TestWinCrashDuringReplace(t *testing.T) {
+	p, before := crashAt(t, "aside")
+	old, tmp := p+".srtclean-old", p+".srtclean-tmp"
+	t.Logf("target=%s old=%s tmp=%s", sum(t, p), sum(t, old), sum(t, tmp))
+	// the original must survive, byte for byte, as the -old file
+	if sum(t, old) != before {
+		t.Fatal("original lost in a crash during the swap")
+	}
+	if sum(t, tmp) != sha(cleanedSRT) {
+		t.Error("cleaned copy not intact")
+	}
+	_, _, errs := Collect([]string{filepath.Dir(p)}, true, nil)
+	t.Logf("next scan reports: %v", errs)
+	if len(errs) != 2 {
+		t.Error("both leftovers must be reported")
+	}
+}
+
+func TestWinChangedDuringSave(t *testing.T) {
+	p, fr, _ := setup(t, winqaDir(t), "edited.srt")
+	edited := strings.Replace(promoSRT, "Hello there.", "Edited elsewhere!", 1)
+	testHook = func(s string) error {
+		if s == "written" {
+			os.WriteFile(p, []byte(edited), 0o644)
+			os.Chtimes(p, time.Now().Add(time.Hour), time.Now().Add(time.Hour))
+		}
+		return nil
+	}
+	_, err := CleanFile(fr, CleanOptions{Overwrite: true})
+	testHook = nil
+	t.Logf("err=%v sha=%s want %s", err, sum(t, p), sha(edited))
+	if !errors.Is(err, errFileChanged) || sum(t, p) != sha(edited) {
+		t.Fatal("an edit made during the save must survive")
+	}
+	noLeftovers(t, p)
+}
+
+func TestWinLongUnicodePath(t *testing.T) {
+	dir := winqaDir(t)
+	for i := 0; len(dir) < 300; i++ {
+		dir = filepath.Join(dir, "Çok Uzun Klasör İsmi ışık 日本 "+string(rune('A'+i)))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, fr, before := setup(t, dir, "Film İ ı 😀 [YTS.BZ].srt")
+	n, err := CleanFile(fr, CleanOptions{Overwrite: true})
+	t.Logf("path length %d, err=%v, sha before=%s after=%s", len(p), err, before, sum(t, p))
+	if err != nil || n != 1 || sum(t, p) != sha(cleanedSRT) {
+		t.Fatal("long Unicode path not cleaned correctly")
+	}
+	noLeftovers(t, p)
+}
+
+func TestWinUnreachableShare(t *testing.T) {
+	winqaDir(t)
+	fr := &FileReport{Path: `\\srtclean-no-such-host\share\movie.srt`, Hits: []*Hit{{Remove: true}}}
+	_, err := CleanFile(fr, CleanOptions{Overwrite: true})
+	t.Logf("err=%v final=%v", err, finalErr(err))
+	if err == nil || finalErr(err) {
+		t.Fatal("an unreachable share must give a retryable error")
+	}
+}
+
+var _ = unsafe.Sizeof(0)

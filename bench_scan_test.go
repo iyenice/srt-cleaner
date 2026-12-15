@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -41,14 +40,7 @@ func TestScanLibraryBench(t *testing.T) {
 	}
 	t3 := time.Now()
 	runtime.ReadMemStats(&ms1)
-	hwm := ""
-	if b, err := os.ReadFile("/proc/self/status"); err == nil {
-		for _, l := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(l, "VmHWM") {
-				hwm = strings.Join(strings.Fields(l)[1:], " ")
-			}
-		}
-	}
+	hwm := peakMemory()
 	scan := t2.Sub(t1)
 	t.Logf("files=%d MB=%.1f hits=%d | list=%v scan=%v (%.0f files/s, %.1f MB/s) clean=%v (%d files) | alloc=%.0f MB peakRSS=%s",
 		len(files), float64(bytes)/1e6, hits, t1.Sub(t0).Round(time.Millisecond), scan.Round(time.Millisecond),

@@ -57,16 +57,24 @@ func TestChangedFileIsRefused(t *testing.T) {
 
 func TestTransientErrorKeepsOriginalAndCanRetry(t *testing.T) {
 	p, fr := scanned(t, "t.srt", promoSRT)
-	// a directory where the temp file must go makes the write fail, like a full disk or a dropped share
-	os.Mkdir(p+".srtclean-tmp", 0o755)
+	// the save fails after the temp file is written, like a full disk or a dropped share
+	testHook = func(stage string) error {
+		if stage == "written" {
+			return errors.New("simulated: the network name is no longer available")
+		}
+		return nil
+	}
 	_, err := CleanFile(fr, CleanOptions{Overwrite: true})
+	testHook = nil
 	if err == nil || finalErr(err) {
 		t.Fatalf("want a retryable error, got %v", err)
 	}
 	if b, _ := os.ReadFile(p); string(b) != promoSRT {
 		t.Fatal("original changed after a failed save")
 	}
-	os.Remove(p + ".srtclean-tmp")
+	if _, err := os.Stat(p + ".srtclean-tmp"); err == nil {
+		t.Fatal("temp file left behind")
+	}
 	if n, err := CleanFile(fr, CleanOptions{Overwrite: true}); err != nil || n != 1 {
 		t.Fatalf("retry: %d %v", n, err)
 	}
@@ -151,5 +159,45 @@ func TestRunawayCustomRuleIsNotTicked(t *testing.T) {
 	fr = scanText(t, film(200, 50, "Acme Subs presents"))
 	if len(fr.Hits) != 1 || !fr.Hits[0].Remove {
 		t.Errorf("narrow rule not ticked: %+v", fr.Hits)
+	}
+}
+
+func TestLeftoverFromEarlierSaveIsNeverOverwritten(t *testing.T) {
+	for _, suffix := range []string{".srtclean-old", ".srtclean-tmp"} {
+		p, fr := scanned(t, "l.srt", promoSRT)
+		os.WriteFile(p+suffix, []byte("ORIGINAL FROM A CRASH"), 0o644)
+		_, err := CleanFile(fr, CleanOptions{Overwrite: true})
+		if !errors.Is(err, errUnsafe) {
+			t.Fatalf("%s: want refusal, got %v", suffix, err)
+		}
+		if b, _ := os.ReadFile(p + suffix); string(b) != "ORIGINAL FROM A CRASH" {
+			t.Fatalf("%s: leftover was changed", suffix)
+		}
+		if b, _ := os.ReadFile(p); string(b) != promoSRT {
+			t.Fatalf("%s: file changed", suffix)
+		}
+	}
+}
+
+func TestChangeDuringSaveIsRefused(t *testing.T) {
+	p, fr := scanned(t, "r.srt", promoSRT)
+	edited := strings.Replace(promoSRT, "Hello there.", "Edited elsewhere!", 1)
+	testHook = func(stage string) error {
+		if stage == "written" { // another computer saves the file right now
+			os.WriteFile(p, []byte(edited), 0o644)
+			os.Chtimes(p, time.Now().Add(time.Hour), time.Now().Add(time.Hour))
+		}
+		return nil
+	}
+	_, err := CleanFile(fr, CleanOptions{Overwrite: true})
+	testHook = nil
+	if !errors.Is(err, errFileChanged) {
+		t.Fatalf("want errFileChanged, got %v", err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != edited {
+		t.Fatal("the other computer's edit was overwritten")
+	}
+	if _, err := os.Stat(p + ".srtclean-tmp"); err == nil {
+		t.Fatal("temp file left behind")
 	}
 }
