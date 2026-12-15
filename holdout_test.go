@@ -53,6 +53,9 @@ func TestHoldout(t *testing.T) {
 			}
 		case Suspect:
 			c.check++
+			if f[0] == "clean" {
+				lines = append(lines, fmt.Sprintf("clean line shown as check row [%s %s] %q -- %s", f[1], f[2], f[3], why))
+			}
 			if f[0] == "promo" {
 				lines = append(lines, fmt.Sprintf("missed, check row [%s %s] %q -- %s", f[1], f[2], f[3], why))
 			}
