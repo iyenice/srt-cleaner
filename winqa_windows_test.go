@@ -7,9 +7,12 @@ package main
 // result does not rely on the app's own messages.
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +20,41 @@ import (
 	"syscall"
 	"testing"
 	"time"
-	"unsafe"
 )
+
+// TestMain: when winqa.txt sits next to the test program (started from
+// Explorer), read its settings, run everything verbosely and write the output
+// to winqa-results.txt beside it. Otherwise run normally.
+func TestMain(m *testing.M) {
+	exe, _ := os.Executable()
+	dir := filepath.Dir(exe)
+	cfg, err := os.Open(filepath.Join(dir, "winqa.txt"))
+	if err != nil {
+		os.Exit(m.Run())
+	}
+	sc := bufio.NewScanner(cfg)
+	for sc.Scan() {
+		if k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "="); ok && !strings.HasPrefix(k, "#") {
+			if !filepath.IsAbs(v) && v != "" {
+				v = filepath.Join(dir, v)
+			}
+			os.Setenv(k, v)
+		}
+	}
+	cfg.Close()
+	out, err := os.Create(filepath.Join(dir, "winqa-results.txt"))
+	if err != nil {
+		os.Exit(m.Run())
+	}
+	os.Stdout, os.Stderr = out, out
+	flag.Set("test.v", "true")
+	flag.Set("test.count", "1")
+	start := time.Now()
+	code := m.Run()
+	fmt.Fprintf(out, "\nWINQA DONE exit=%d elapsed=%s\n", code, time.Since(start).Round(time.Millisecond))
+	out.Close()
+	os.Exit(code)
+}
 
 func winqaDir(t *testing.T) string {
 	root := os.Getenv("SRTCLEAN_WINQA")
@@ -247,4 +283,3 @@ func TestWinUnreachableShare(t *testing.T) {
 	}
 }
 
-var _ = unsafe.Sizeof(0)
