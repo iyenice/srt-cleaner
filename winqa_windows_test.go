@@ -282,4 +282,3 @@ func TestWinUnreachableShare(t *testing.T) {
 		t.Fatal("an unreachable share must give a retryable error")
 	}
 }
-
