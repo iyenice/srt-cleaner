@@ -29,15 +29,21 @@ func TestClassifyPromo(t *testing.T) {
 		"Subtitles by explosiveskull",
 		"Sync and corrections by n17t01",
 		"Synced & corrected by -robot-",
-		"Advertise your product or brand here",
+		"Advertise your product or brand here\ncontact www.OpenSubtitles.org today",
 		"Support us and become VIP member\nto remove all ads from OpenSubtitles.org",
 		"www.yts.mx",
 		"Captioned by the National Captioning Institute",
-		"{\\an8}Watch movies and TV shows online",
+		"{\\an8}Watch movies and TV shows online at www.hdmovie8.com",
 	}
 	for _, s := range promo {
 		if v, _ := Classify(s); v != Promo {
 			t.Errorf("should be promo: %q (got %v)", s, v)
+		}
+	}
+	// advert phrases without the link real adverts carry are shown, not removed (15 Dec audit)
+	for _, s := range []string{"Advertise your product or brand here", "{\\an8}Watch movies and TV shows online"} {
+		if v, _ := Classify(s); v != Suspect {
+			t.Errorf("should be a check row: %q (got %v)", s, v)
 		}
 	}
 	keep := []string{

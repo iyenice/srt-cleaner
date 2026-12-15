@@ -1,0 +1,135 @@
+# Labelled detection corpus. label <TAB> lang <TAB> text  ("\n" = line break in the cue)
+# promo = should be removed; clean = must never be removed (may be a yellow check row).
+# Labels written by hand for the 15 Dec 2026 audit; promo lines follow real injected text.
+promo	en	Downloaded from YTS.MX
+promo	en	Downloaded from YTS.BZ
+promo	en	Official YIFY movies site: YTS.MX
+promo	en	Official YIFY movies site:\nYTS.LT
+promo	en	<font color="#ffff00">Downloaded from YTS.AM</font>
+promo	en	{\an8}Official YIFY movies site: YTS.GG
+promo	en	Downloaded from\nYTS.MX
+promo	en	Subtitles downloaded from www.OpenSubtitles.org
+promo	en	Support us and become VIP member\nto remove all ads from www.OpenSubtitles.org
+promo	en	Advertise your product or brand here\ncontact www.OpenSubtitles.org today
+promo	en	Watch any video online with Open-SUBTITLES\nFree Browser extension: osdb.link/ext
+promo	en	Please rate this subtitle at www.osdb.link/abc12\nHelp other users to choose the best subtitles
+promo	en	Ripped by explosiveskull
+promo	en	Sync & corrections by explosiveskull
+promo	en	Synced and corrected by VitoSilans\n-- www.Addic7ed.com --
+promo	en	Subtitles by DVDRIP
+promo	en	Subtitle translation by: Ana Pérez
+promo	en	Subtitle Production by Deluxe
+promo	en	Corrections by: Arigon
+promo	en	Sub By Arigon
+promo	en	Subtitles: Arigon
+promo	en	Closed Captions: MELS
+promo	en	-- Captions by VITAC --
+promo	en	Captions by VITAC\nwww.vitac.com
+promo	en	Captioning made possible by HOME BOX OFFICE
+promo	en	Captions paid for by Discovery Communications
+promo	en	Captioned by Media Access Group at WGBH\naccess.wgbh.org
+promo	en	Captioning sponsored by CBS
+promo	en	Encoded by PSArips
+promo	en	Subtitles from www.subscene.com
+promo	en	Use promo code YTS20 for 20% off
+promo	en	Promo code: FILM50
+promo	en	Bet now on 1xBet, the best odds
+promo	en	Join our Telegram channel: t.me/freemovies
+promo	en	Telegram: @hdmovies_official
+promo	en	Free online movies at www.hdmovie8.com
+promo	en	For more information, visit www.befrienders.org
+promo	en	Translated by: Mehmet Yılmaz
+promo	es	MÁS INFORMACIÓN EN WWW.WANNATALKABOUTIT.COM.
+promo	es	Para más información, visita www.befrienders.org
+promo	pt	MAIS INFORMAÇÕES EM WWW.WANNATALKABOUTIT.COM.
+promo	pt	Mais informações em www.befrienders.org
+promo	tr	WWW.WANNATALKABOUTIT.COM'DAN BİLGİ VE DESTEK ALABİLİRSİNİZ
+promo	tr	DAHA FAZLA BİLGİ İÇİN WWW.BEFRIENDERS.ORG
+promo	tr	Daha fazla bilgi için www.befrienders.org
+promo	fr	Pour plus d'informations, rendez-vous sur www.befrienders.org
+promo	fr	Plus d’informations sur www.befrienders.org
+promo	de	Weitere Informationen unter www.befrienders.org
+promo	it	Per maggiori informazioni visita www.befrienders.org
+promo	nl	Meer informatie op www.befrienders.org
+promo	sv	Mer information på www.befrienders.org
+promo	da	Mere information på www.befrienders.org
+promo	pl	Więcej informacji na www.befrienders.org
+promo	cs	Více informací na www.befrienders.org
+promo	sr	Preuzeto sa www.titlovi.com
+promo	sl	www.podnapisi.net
+promo	tr	Çeviri: Mehmet Yılmaz
+promo	tr	Altyazı: Ahmet Kaya
+promo	de	Untertitel: Studio Hamburg
+promo	fr	Sous-titres : Studio Babel
+promo	es	Subtítulos por Aldo
+promo	hr	Prijevod: Ana Horvat
+clean	en	The official crash site is two miles north.
+clean	en	This is the official burial site of the king.
+clean	en	Download it from the official site.
+clean	en	I downloaded from the server everything we had.
+clean	en	It was downloaded from YouTube.
+clean	en	Everything I downloaded from her phone is on this drive.
+clean	en	Translated by whom?
+clean	en	Translated by a monk in the twelfth century.
+clean	en	Encoded by the Enigma machine.
+clean	en	Encoded by a 256-bit key.
+clean	en	Ripped by a bear, poor guy.
+clean	en	Timed by the second hand.
+clean	en	Timing by sunset is crucial.
+clean	en	Corrected by my teacher, every single time.
+clean	en	Corrections by Friday, please.
+clean	en	Translations by the end of the week.
+clean	en	Subtitles by the way are terrible on this TV.
+clean	en	Captions by the end of the day, please.
+clean	en	Subs by the bench, coach!
+clean	en	Sync by noon, or we lose the signal.
+clean	en	Do you watch movies online?
+clean	en	We watch films online every Friday.
+clean	en	I got it with the promo code.
+clean	en	Use the promo code, it's cheaper.
+clean	en	TELEGRAM: ARRIVING TUESDAY. STOP.
+clean	en	Send a telegram: "Come home at once."
+clean	en	Open subtitles, please.
+clean	en	Can you open subtitles on the TV?
+clean	en	Become a VIP member and you get free drinks.
+clean	en	Advertise your product on our billboard, it's cheap.
+clean	en	It's the best movie site on the internet.
+clean	en	Free online movies? That's piracy, Dave.
+clean	en	Remove all ads from the front page by tonight.
+clean	en	Follow me on Instagram, @jessie.
+clean	en	Check out my TikTok.
+clean	en	Subscribe to my YouTube channel.
+clean	en	Visit netflix.com and cancel it.
+clean	en	Roll the credits.
+clean	en	I need information, not excuses.
+clean	en	The translation is wrong.
+clean	en	These subtitles are out of sync.
+clean	en	Who the fuck has been translating this whole time?
+clean	en	Tenzing, will you translate for me?
+clean	en	It ripped him up but didn't eat a thing.
+clean	en	to promote his big jump this fall.
+clean	en	A message from Concerned Children's Advertisers.
+clean	en	There's pictures of you guys all over Instagram.
+clean	en	Recently, I tried to look him up on Facebook
+clean	en	At least give me credit for the pieces.
+clean	en	Concierge@fyre.com, that's the address.
+clean	en	Write to info@theranos.com.
+clean	en	www.rickandmorty.com.
+clean	en	Go to Netflix.com.
+clean	en	Subtitle: Zip it.
+clean	en	TRANSLATION: Welcome home.
+clean	en	English translation: "The river remembers."
+clean	en	No 19-digit promo code for you.
+clean	en	We'll get ripped by the rocks.
+clean	en	Subs sunk by Godzilla.
+clean	en	I downloaded from that site once. Never again.
+clean	es	Necesito más información.
+clean	es	Más información, por favor.
+clean	pt	Mais informações amanhã.
+clean	fr	Mais je n'ai pas plus d'informations.
+clean	tr	İstanbul'a dönüyoruz, ışıklar yanıyor.
+clean	tr	Daha fazla bilgi istiyorum.
+clean	tr	Bilgi için teşekkürler.
+clean	de	Ich brauche weitere Informationen.
+clean	sr	Ne trebaju mi titlovi.
+clean	en	Official? No, it's just a site visit.

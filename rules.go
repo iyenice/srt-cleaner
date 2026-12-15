@@ -14,46 +14,78 @@ const (
 	Suspect                // looks odd, shown in preview but NOT removed unless you tick it
 )
 
-const moreInfoReason = "\"more information\" link"
+const (
+	moreInfoReason   = "\"more information\" link"
+	creditLabel      = "credit label"
+	weakCreditReason = "translator/encoder credit"
+	promoCodeReason  = "promo code"
+)
 
 type rule struct {
 	re     *regexp.Regexp
 	reason string
+	// lits: the lower-cased cue must contain one of these for the rule to be
+	// tried at all. Every text the pattern can match contains one of them, so
+	// this only skips work (TestPrefilterIsExact checks it).
+	lits []string
+	need *regexp.Regexp // must also match somewhere in the cue, or the rule does not fire
+	veto *regexp.Regexp // if this matches, the rule does not fire (ordinary dialogue)
 }
 
-func r(pattern, reason string) rule {
-	return rule{regexp.MustCompile(`(?i)` + pattern), reason}
+func r(pattern, reason string, lits ...string) rule {
+	return rule{re: regexp.MustCompile(`(?i)` + pattern), reason: reason, lits: lits}
 }
 
-// promoRules: a cue matching any of these is an injected advert or a credit line.
-// Phrases are anchored on purpose so normal dialogue ("translate for me",
-// "ripped apart", "promote his jump") is never touched.
+func (ru rule) needs(re *regexp.Regexp) rule  { ru.need = re; return ru }
+func (ru rule) vetoes(re *regexp.Regexp) rule { ru.veto = re; return ru }
+
+var (
+	// linkish: a web address or a known subtitle/torrent site. Advert phrases
+	// such as "watch movies online" only count as promo next to one of these.
+	linkish = regexp.MustCompile(`(?i)https?://|\bwww\.|\b[a-z0-9-]+\.(com|org|net|info|io|me|tv|bz|mx|lt|am|ag|rs|pm|to|gg|cc|ws|xyz|club|site|online|live|vip|app|link|ru|tr|de|fr|es|it|nl|pl|cz|hr|si|ba|uk|co)\b|\bt\.me/|\byts\b|\byify\b|opensub|subscene|addic7ed|podnapisi|titlovi|rarbg`)
+	// creditVeto: "Encoded by the Enigma machine", "Subtitles by the way",
+	// "Translated by whom?", "Timing by sunset is crucial" are dialogue, not
+	// credits: a credit names someone and has no verb of its own.
+	creditVeto = regexp.MustCompile(`(?i)\bby\s*:?\s*(the|a|an|my|your|his|her|our|their|its|this|that|these|those|whom|who|what|which|me|him|us|them|you|it|then|now|tomorrow|tonight|today|noon|midnight|morning|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday|way|god|hand|accident|mistake|far|myself|yourself|himself|herself|ourselves|themselves|one|two|three|ten|hundreds|thousands|car|train|plane|bus|boat|phone|email|mail|force|law|chance|default|design|heart|name)\b|\?\s*$|\b(is|are|was|were|will|would|can|could|should|must|has|have|had|isn't|aren't|wasn't|don't|didn't|won't)\b`)
+)
+
+// promoRules: a cue matching any of these is an injected advert or a credit
+// line. Weak phrases need a link (need) or a name (veto), so dialogue such as
+// "I downloaded from the server" or "Encoded by the Enigma machine" is kept.
 var promoRules = []rule{
 	// release-group / site injections
-	r(`\bdownloaded\s+from\b`, "\"downloaded from\" promo"),
-	r(`\bofficial\b.{0,30}\bsite\b`, "\"official … site\" promo"),
-	r(`\byts\s*\.\s*(bz|gg|mx|lt|am|ag|rs|pm|do|lol|ltd)\b`, "YTS site"),
-	r(`\byts\s*movies\b|\byify\b`, "YIFY/YTS"),
-	r(`\brarbg\b`, "RARBG"),
-	r(`open\s*subtitles|\bsubscene\b|\baddic7ed\b|\bpodnapisi\b|subtitles\s*\.\s*org|\bcenflix\b|\bmy-subs\b|getdirectlink|\bhdmovie8\b|\bexplosiveskull\b|\bpsarips\b|\btitlovi\b`, "subtitle/movie site"),
-	r(`remove\s+all\s+ads|opt\s+out\s+of\s+all\s+ads|advertise\s+your\s+(product|brand|business)|support\s+us\s+and\s+become\s+(a\s+)?vip|become\s+a\s+vip\s+member`, "advert"),
-	r(`watch\s+(movies|films)\s+(and\s+tv\s+shows\s+)?online|free\s+online\s+movies|want\s+more\s+fun\s+like\b.*\bmovie|free\s+warez|best\s+(movie|subtitle)s?\s+site`, "advert"),
-	r(`\b(use|enter|with)\s+(the\s+|my\s+|our\s+)?promo\s*code\b|promo\s*code\s*:|\b1xbet\b|\bbet365\b|\bmelbet\b|\bt\.me/|\btelegram\s*:`, "advert / betting / telegram"),
+	r(`\bdownloaded\s+from\b`, "\"downloaded from\" promo", "downloaded").needs(linkish),
+	r(`\bofficial\b.{0,30}\bsite\s*:`, "\"official … site\" promo", "official"),
+	r(`\byts\s*\.\s*(bz|gg|mx|lt|am|ag|rs|pm|do|lol|ltd)\b`, "YTS site", "yts"),
+	r(`\byts\s*movies\b|\byify\b`, "YIFY/YTS", "yts", "yify"),
+	r(`\brarbg\b`, "RARBG", "rarbg"),
+	r(`\bopen-?subtitles\b|open\s+subtitles\s*\.\s*(org|com)|\bsubscene\b|\baddic7ed\b|\bpodnapisi\b|subtitles\s*\.\s*org|\bcenflix\b|\bmy-subs\b|getdirectlink|\bhdmovie8\b|\bexplosiveskull\b|\bpsarips\b|titlovi\s*\.\s*com|\bosdb\.link\b`, "subtitle/movie site",
+		"open", "subscene", "addic7ed", "podnapisi", "subtitles", "cenflix", "my-subs", "getdirectlink", "hdmovie8", "explosiveskull", "psarips", "titlovi", "osdb"),
+	r(`remove\s+all\s+ads|opt\s+out\s+of\s+all\s+ads|advertise\s+your\s+(product|brand|business)|support\s+us\s+and\s+become\s+(a\s+)?vip|become\s+a?\s*vip\s+member`, "advert", "ads", "advertise", "vip").needs(linkish),
+	r(`watch\s+(movies|films)\s+(and\s+tv\s+shows\s+)?online|free\s+online\s+movies|want\s+more\s+fun\s+like\b.*\bmovie|free\s+warez|best\s+(movie|subtitle)s?\s+site`, "advert", "watch", "online", "want", "warez", "best").needs(linkish),
+	r(`\b(use|enter)\s+promo\s*code\s+\S|promo\s*code\s*:\s*\S`, promoCodeReason, "promo"),
+	r(`\b1xbet\b|\bbet365\b|\bmelbet\b`, "betting advert", "1xbet", "bet365", "melbet"),
+	r(`\bt\.me/|\btelegram\b.{0,40}(@\w|t\.me/|https?://|\bwww\.|\bchannel\b|\bkanal)|\btelegram\s*:\s*@`, "telegram link", "t.me/", "telegram"),
 	// streaming-service info cards ("More information at www.wannatalkaboutit.com"), in any language
-	r(`wannatalkaboutit\s*\.\s*com`, "info-card link"),
-	r(`(\bmore|\bm[áa]s|\bmais|\bplus\s+d['’]\s*|\bweitere|\bmehr|\bmaggiori|\bulteriori|\bmeer|\bmere?|\bwi[ęe]cej|\bv[íi]ce|\bdaha\s+fazla)\s*(info|bilgi)\S*\s.{0,40}(https?://|\bwww\.|\.(com|org|net)\b)`, moreInfoReason),
-	// credit lines (start of cue)
-	r(`^\W*(english\s+)?(subtitles?\s+(translations?|production)|subtitles?|subs?|captions?|closed\s+captions?|captioning|translations?|translated|transcripts?|transcribed|sync(ed|hronized|hronised)?|re-?sync(ed)?|timing|timed|corrected|corrections|subedit(ed)?|ripped|encoded|re-?encoded|proofread|retail\s+subs?)(\s+(and|&|/)\s+\w+)?\s+by\b\s*:?`, "credit line"),
-	r(`^\W*(english\s+)?(subtitles|subs|srt|captions|closed\s+captions?|captioning|sync(ed)?|re-?sync(ed)?|ripped|encoded)\s*:\s*\S.{0,30}$`, "credit label"),
-	r(`captioned\s+by\s+(the\s+national|visual\s+data|vitac)|caption(s|ing)?\s+by\s+(vitac?|cci|ncsi)\b|captions?\s+(made\s+possible|provided|paid\s+for|sponsored)\s+by\b|media\s+access\s+group\s+at\s+wgbh|beta\s+version\s+softsub`, "captioning credit"),
+	r(`wannatalkaboutit\s*\.\s*com`, "info-card link", "wannatalkaboutit"),
+	r(`(\bmore|\bm[áa]s|\bmais|\bplus\s+d['’]\s*|\bweitere|\bmehr|\bmaggiori|\bulteriori|\bmeer|\bmere?|\bwi[ęe]cej|\bv[íi]ce|\bdaha\s+fazla)\s*(info|bilgi)\S*\s.{0,40}(https?://|\bwww\.|\.(com|org|net)\b)`, moreInfoReason, "info", "bilgi"),
+	// credit lines (start of cue). Subtitle/caption credits count anywhere:
+	// broadcast captions put them mid-episode after the cold open.
+	r(`^\W*(english\s+)?(subtitles?\s+(translations?|production)|subtitles?|subs?|captions?|closed\s+captions?|captioning|sync(ed|hronized|hronised)?|re-?sync(ed)?|retail\s+subs?)(\s+(and|&|/)\s+\w+)?\s+by\b\s*:?`, "credit line", "by").vetoes(creditVeto),
+	// translator/encoder credits use everyday verbs, so only at the start or end of a file
+	r(`^\W*(english\s+)?(translations?|translated|transcripts?|transcribed|timing|timed|corrected|corrections|subedit(ed)?|ripped|encoded|re-?encoded|proofread)(\s+(and|&|/)\s+\w+)?\s+by\b\s*:?`, weakCreditReason, "by").vetoes(creditVeto),
+	r(`^\W*(english\s+)?(subtitles|subs|srt|captions|closed\s+captions?|captioning|sync(ed)?|re-?sync(ed)?|ripped|encoded|altyaz[ıi]|[çc]eviri|untertitel|sous-titres?|subt[íi]tulos|legendas|prijevod|prevod|napisy|t[łl]umaczenie|titulky|ondertiteling|undertekster|tekstning)\s*:\s*\S.{0,30}$`, creditLabel, ":"),
+	r(`^\W*(subt[íi]tulos|traducci[óo]n|traducido|legendas|tradu[çc][ãa]o|traduzido)\s+por\s+\S`, creditLabel, "por"),
+	r(`captioned\s+by\s+(the\s+national|visual\s+data|vitac)|caption(s|ing)?\s+by\s+(vitac?|cci|ncsi)\b|caption(s|ing)?\s+(made\s+possible|provided|paid\s+for|sponsored)\s+by\b|media\s+access\s+group\s+at\s+wgbh|beta\s+version\s+softsub`, "captioning credit", "caption", "media", "softsub"),
 }
 
 // suspectRules: worth a look, never removed unless ticked in the preview.
 var suspectRules = []rule{
-	r(`https?://|\bwww\.`, "contains a link"),
-	r(`\b[a-z0-9-]{2,}\.(com|net|org|io|info|club|site|online|live|vip|app|cc|ws|xyz|gov|tv|bz|gg|mx)\b`, "contains a domain"),
-	r(`^\W*(subtitles?|subs?|captions?)\b.{0,20}\bby\b`, "possible credit"),
-	r(`^\W*(encoded|ripped|synced)\s+by\b`, "possible credit"),
+	r(`https?://|\bwww\.`, "contains a link", "http", "www."),
+	r(`\b[a-z0-9-]{2,}\.(com|net|org|io|info|club|site|online|live|vip|app|cc|ws|xyz|gov|tv|bz|gg|mx)\b`, "contains a domain",
+		".com", ".net", ".org", ".io", ".info", ".club", ".site", ".online", ".live", ".vip", ".app", ".cc", ".ws", ".xyz", ".gov", ".tv", ".bz", ".gg", ".mx"),
+	r(`^\W*(subtitles?|subs?|captions?)\b.{0,20}\bby\b`, "possible credit", "by"),
+	r(`^\W*(encoded|ripped|synced)\s+by\b`, "possible credit", "by"),
 }
 
 var (
@@ -61,14 +93,45 @@ var (
 	spaceRe = regexp.MustCompile(`\s+`)
 	// Go's (?i) does not fold the Turkish İ and ı to i, so "BİLGİ" would not match "bilgi"
 	turkishI = strings.NewReplacer("İ", "I", "ı", "i")
+	tagSpace = strings.NewReplacer(`\N`, " ", `\n`, " ", `\h`, " ", "|", " ", "\x00", "")
 	emailRe  = regexp.MustCompile(`(?i)[^\s@:;,<>()]+@[a-z0-9-]+(\.[a-z0-9-]+)+`)
 )
 
 // plainText removes formatting tags (<i>, {\an8}, ASS overrides, \N) so rules see the words only.
+// It does the same as replacing tagRe and then spaceRe with " " (see
+// plainTextRegex in the tests), in one pass, because it runs on every cue.
 func plainText(s string) string {
-	s = strings.NewReplacer(`\N`, " ", `\n`, " ", `\h`, " ", "|", " ", "\x00", "").Replace(s)
-	s = tagRe.ReplaceAllString(s, " ")
-	return strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
+	s = tagSpace.Replace(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	space := false // last byte written was a collapsed space
+	put := func(c byte) {
+		if c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r' {
+			if !space {
+				b.WriteByte(' ')
+				space = true
+			}
+			return
+		}
+		b.WriteByte(c)
+		space = false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '<' || c == '{' {
+			closer := byte('>')
+			if c == '{' {
+				closer = '}'
+			}
+			if j := strings.IndexByte(s[i+1:], closer); j >= 0 {
+				put(' ')
+				i += j + 1
+				continue
+			}
+		}
+		put(c)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // Classify decides what to do with one cue's text.
@@ -87,18 +150,64 @@ func Classify(text string) (Verdict, string) {
 		return v, why
 	}
 	t = turkishI.Replace(t)
-	for _, ru := range promoRules {
-		if ru.re.MatchString(t) {
-			return Promo, ru.reason
-		}
+	low := lowerFold(t)
+	ru, ok, weak := firstMatch(promoRules, t, low)
+	if ok {
+		return Promo, ru.reason
+	}
+	if weak != "" {
+		// an advert phrase without the link that real adverts carry: show it, do not remove it
+		return Suspect, weak + " without a link"
 	}
 	// an e-mail address spoken or shown in the film is dialogue, not a link
 	// worth checking; adverts with an address are caught by promoRules above
-	t = emailRe.ReplaceAllString(t, " ")
-	for _, ru := range suspectRules {
-		if ru.re.MatchString(t) {
-			return Suspect, ru.reason
-		}
+	if strings.IndexByte(t, '@') >= 0 {
+		t = emailRe.ReplaceAllString(t, " ")
+	}
+	if ru, ok, _ := firstMatch(suspectRules, t, lowerFold(t)); ok {
+		return Suspect, ru.reason
 	}
 	return Keep, ""
+}
+
+// lowerFold lower-cases text for the literal prefilter the same way (?i)
+// treats it: the long s and the Kelvin sign fold to ASCII s and k.
+var foldExtra = strings.NewReplacer("ſ", "s", "\u212a", "k")
+
+func lowerFold(t string) string { return foldExtra.Replace(strings.ToLower(t)) }
+
+// usePrefilter can be switched off by tests to compare against plain matching.
+var usePrefilter = true
+
+// firstMatch returns the first rule that fires. weak is the reason of the
+// first rule whose phrase matched but whose need (a link) did not.
+func firstMatch(rules []rule, t, low string) (hit rule, ok bool, weak string) {
+	for _, ru := range rules {
+		if usePrefilter && !containsAny(low, ru.lits) {
+			continue
+		}
+		if !ru.re.MatchString(t) {
+			continue
+		}
+		if ru.veto != nil && ru.veto.MatchString(t) {
+			continue
+		}
+		if ru.need != nil && !ru.need.MatchString(t) {
+			if weak == "" {
+				weak = ru.reason
+			}
+			continue
+		}
+		return ru, true, weak
+	}
+	return rule{}, false, weak
+}
+
+func containsAny(s string, subs []string) bool {
+	for _, x := range subs {
+		if strings.Contains(s, x) {
+			return true
+		}
+	}
+	return false
 }

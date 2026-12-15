@@ -178,7 +178,7 @@ func (d *Doc) parseBlocks(s string) {
 	d.head = s[:len(s)-len(body)]
 	trimmed := strings.TrimRight(body, "\r\n \t")
 	d.tail = body[len(trimmed):]
-	for _, blk := range blankLineSep.Split(trimmed, -1) {
+	for _, blk := range splitBlocks(trimmed) {
 		lines := strings.Split(strings.ReplaceAll(blk, "\r\n", "\n"), "\n")
 		var times []int
 		for i, l := range lines {
@@ -256,6 +256,50 @@ func (d *Doc) attachToLastCue(raw string, lines []string) bool {
 	last.raw += "\n\n" + raw
 	d.Cues[last.cue].Text += "\n\n" + strings.Join(lines, "\n")
 	return true
+}
+
+// splitBlocks splits at blank lines. It does the same as
+// blankLineSep.Split(s, -1) (checked in the tests), in one pass.
+func splitBlocks(s string) []string {
+	if s == "" {
+		return []string{""}
+	}
+	var out []string
+	start := 0
+	for i := 0; i < len(s); i++ {
+		j := i
+		if s[j] == '\r' && j+1 < len(s) && s[j+1] == '\n' {
+			j++
+		}
+		if s[j] != '\n' {
+			continue
+		}
+		end := blankLineAt(s, j+1)
+		if end < 0 {
+			continue
+		}
+		for e := blankLineAt(s, end); e >= 0; e = blankLineAt(s, end) {
+			end = e
+		}
+		out = append(out, s[start:i])
+		start = end
+		i = end - 1
+	}
+	return append(out, s[start:])
+}
+
+// blankLineAt matches [ \t]*\r?\n at k and returns the index after it, or -1.
+func blankLineAt(s string, k int) int {
+	for k < len(s) && (s[k] == ' ' || s[k] == '\t') {
+		k++
+	}
+	if k < len(s) && s[k] == '\r' {
+		k++
+	}
+	if k < len(s) && s[k] == '\n' {
+		return k + 1
+	}
+	return -1
 }
 
 func (d *Doc) addCue(raw string, lines []string, ti int) {

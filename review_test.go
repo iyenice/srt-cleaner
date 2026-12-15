@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -55,4 +57,79 @@ func TestOrphanTextGoesWithItsCue(t *testing.T) {
 	if len(d.Cues) != 2 || strings.Contains(d.Cues[0].Text, "NOTE") {
 		t.Errorf("NOTE glued to a cue: %+v", d.Cues)
 	}
+}
+
+// TestPrefilterIsExact: the literal prefilter only skips work. Every verdict
+// with it must equal the verdict without it, on the corpus and real files.
+func TestPrefilterIsExact(t *testing.T) {
+	var texts []string
+	for _, e := range loadCorpus(t, "testdata/corpus.tsv") {
+		texts = append(texts, e.text)
+	}
+	fs, _ := filepath.Glob(filepath.Join(samplesDir(), "*.srt"))
+	for _, f := range fs {
+		b, _ := os.ReadFile(f)
+		if d, err := Parse(f, b); err == nil {
+			for _, c := range d.Cues {
+				texts = append(texts, c.Text)
+			}
+		}
+	}
+	texts = append(texts, "ſubſcene", "Kelegram: @x", "RARBİG", "DOWNLOADED FROM YTS.MX")
+	for _, s := range texts {
+		comparePrefilter(t, s)
+	}
+}
+
+func comparePrefilter(t *testing.T, s string) {
+	usePrefilter = true
+	v1, r1 := Classify(s)
+	usePrefilter = false
+	v2, r2 := Classify(s)
+	usePrefilter = true
+	if v1 != v2 || r1 != r2 {
+		t.Fatalf("prefilter changed the verdict for %q: %v %q vs %v %q", s, v1, r1, v2, r2)
+	}
+}
+
+func FuzzClassifyPrefilter(f *testing.F) {
+	for _, s := range []string{"Downloaded from YTS.MX", "Subtitles by X", "Telegram: @x", "ſubſcene", "MÁS INFORMACIÓN EN WWW.X.COM", "Encoded by the Enigma"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) { comparePrefilter(t, s) })
+}
+
+// reference versions of the hand-written fast paths
+func plainTextRegex(s string) string {
+	s = tagSpace.Replace(s)
+	s = tagRe.ReplaceAllString(s, " ")
+	return strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
+}
+
+func checkFastPaths(t *testing.T, s string) {
+	if a, b := plainText(s), plainTextRegex(s); a != b {
+		t.Fatalf("plainText(%q) = %q, regex version %q", s, a, b)
+	}
+	a, b := splitBlocks(s), blankLineSep.Split(s, -1)
+	if strings.Join(a, "\x00|") != strings.Join(b, "\x00|") || len(a) != len(b) {
+		t.Fatalf("splitBlocks(%q) = %q, regex version %q", s, a, b)
+	}
+}
+
+func TestFastPathsMatchRegex(t *testing.T) {
+	for _, s := range []string{"", "a", "<i>x</i>", "{\\an8}y", "<no close", "{no close", "a\n\nb", "a\r\n\r\nb", "a\n \t\n\n  \nb", "a\r\nb", "a\n\r\n \r\nb", "\n\n", "x\r\r\n\ny", "a\n\n", "|\\N\\h\x00 z"} {
+		checkFastPaths(t, s)
+	}
+	fs, _ := filepath.Glob(filepath.Join(samplesDir(), "*.srt"))
+	for _, f := range fs {
+		b, _ := os.ReadFile(f)
+		checkFastPaths(t, string(b))
+	}
+}
+
+func FuzzFastPaths(f *testing.F) {
+	for _, s := range []string{"<i>a</i>\n\n{b}", "a\r\n \r\n\r\nb", "x\n\t\n"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) { checkFastPaths(t, s) })
 }

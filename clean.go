@@ -140,6 +140,9 @@ func ScanFile(path string) *FileReport {
 			v, why = Suspect, why+" (mid-film)"
 		}
 		if v != Keep {
+			// copy the text: c.Text points into the whole file, which a
+			// preview row would otherwise keep in memory
+			c.Text, c.Time = strings.Clone(c.Text), strings.Clone(c.Time)
 			fr.Hits = append(fr.Hits, &Hit{File: fr, Cue: c, Verdict: v, Reason: why, Remove: v == Promo})
 		}
 	}
@@ -249,4 +252,4 @@ func replaceFile(tmp, target string) error {
 }
 
 // positional: reasons that only count as promo near the start or end of a file.
-var positional = map[string]bool{"credit label": true, moreInfoReason: true}
+var positional = map[string]bool{creditLabel: true, moreInfoReason: true, weakCreditReason: true, promoCodeReason: true}
