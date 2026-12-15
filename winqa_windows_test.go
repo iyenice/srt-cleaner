@@ -282,3 +282,109 @@ func TestWinUnreachableShare(t *testing.T) {
 		t.Fatal("an unreachable share must give a retryable error")
 	}
 }
+
+// TestWinEnumerate accounts for every file under SRTCLEAN_ENUM (read-only:
+// names and attributes only) and compares the app's count with plain counts.
+func TestWinEnumerate(t *testing.T) {
+	root := os.Getenv("SRTCLEAN_ENUM")
+	if root == "" {
+		t.Skip("set SRTCLEAN_ENUM to a folder to account for")
+	}
+	cat := map[string]int{}
+	allSRT, allSub := 0, 0 // what a plain recursive count sees (any attribute, any folder)
+	var errs []string
+	seen := map[string]bool{}
+	start := time.Now()
+	filepath.WalkDir(root, func(p string, de os.DirEntry, err error) error {
+		if err != nil {
+			cat["error: cannot read"]++
+			if len(errs) < 20 {
+				errs = append(errs, err.Error())
+			}
+			return nil
+		}
+		if p == root {
+			return nil
+		}
+		name := de.Name()
+		if strings.ContainsAny(name, "<>:\"|?*") || strings.HasSuffix(name, " ") || strings.HasSuffix(name, ".") {
+			cat["invalid Windows name"]++
+		}
+		info, ierr := de.Info()
+		var attrs uint32
+		if ierr == nil {
+			if a, ok := info.Sys().(*syscall.Win32FileAttributeData); ok {
+				attrs = a.FileAttributes
+			}
+		}
+		hidden := attrs&(syscall.FILE_ATTRIBUTE_HIDDEN|syscall.FILE_ATTRIBUTE_SYSTEM) != 0
+		reparse := attrs&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0
+		if de.IsDir() {
+			switch {
+			case skipDir(name):
+				cat["folder skipped by name (@*, #recycle, #snapshot, $RECYCLE.BIN, System Volume Information, .git)"]++
+			case hidden:
+				cat["hidden/system folder (skipped)"]++
+			case reparse:
+				cat["junction/link folder (not followed)"]++
+			}
+			return nil // keep walking everything, to count what is inside skipped folders too
+		}
+		low := strings.ToLower(name)
+		sub := isSupportedExt(low)
+		if strings.HasSuffix(low, ".srt") {
+			allSRT++
+		}
+		if sub {
+			allSub++
+		}
+		inSkipped := false
+		for _, part := range strings.Split(strings.TrimPrefix(p, root), string(filepath.Separator)) {
+			if part != "" && part != name && skipDir(part) {
+				inSkipped = true
+			}
+		}
+		key := strings.ToLower(p)
+		switch {
+		case !sub:
+			cat["unsupported extension"]++
+		case seen[key]:
+			cat["duplicate path"]++
+		case inSkipped:
+			cat["subtitle inside a skipped folder"]++
+		case strings.HasPrefix(name, "._"):
+			cat["subtitle: macOS ._ file"]++
+		case hidden:
+			cat["subtitle: hidden/system file"]++
+		case reparse || de.Type()&os.ModeSymlink != 0:
+			cat["subtitle: link"]++
+		case !isSubtitle(p):
+			cat["subtitle: own .clean copy"]++
+		default:
+			cat["subtitle: scanned"]++
+		}
+		seen[key] = true
+		return nil
+	})
+	files, hidden, cerrs := Collect([]string{root}, true, nil)
+	t.Logf("root %s, walked in %v", root, time.Since(start).Round(time.Millisecond))
+	t.Logf("plain count, every attribute and folder: %d .srt files, %d files with a supported extension", allSRT, allSub)
+	for k, v := range cat {
+		t.Logf("  %6d  %s", v, k)
+	}
+	byExt := map[string]int{}
+	for _, f := range files {
+		byExt[strings.ToLower(filepath.Ext(f))]++
+	}
+	t.Logf("the app (Collect, subfolders on): %d files %v, %d hidden/links set aside, %d errors", len(files), byExt, len(hidden), len(cerrs))
+	for _, e := range errs {
+		t.Logf("  read error: %s", e)
+	}
+	if len(files) != cat["subtitle: scanned"] {
+		t.Errorf("accounting does not match the app: %d vs %d", len(files), cat["subtitle: scanned"])
+	}
+}
+
+func isSupportedExt(low string) bool {
+	return supportedExts[strings.ToLower(filepath.Ext(low))]
+}
