@@ -253,8 +253,8 @@ func TestMergedCuesAndNUL(t *testing.T) {
 	fr = ScanFile(p)
 	CleanFile(fr, CleanOptions{Overwrite: true})
 	got, _ = os.ReadFile(p)
-	// header survives; the file had no blank line after it, and still has none
-	if string(got) != "WEBVTT\n00:03.000 --> 00:04.000\nHi\n" {
+	// header survives, followed by the blank line WebVTT needs (the gap after the removed cue)
+	if string(got) != "WEBVTT\n\n00:03.000 --> 00:04.000\nHi\n" {
 		t.Fatalf("glued: %q", got)
 	}
 	// zero-padded (interrupted copy): padding trimmed, file still cleaned

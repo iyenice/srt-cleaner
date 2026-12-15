@@ -16,6 +16,7 @@ type Cue struct {
 	Index int    // 0-based position in the file
 	Time  string // display only, e.g. "00:00:02,000"
 	Text  string // raw text including tags
+	extra string // text after a blank line inside the cue (see attachToLastCue)
 }
 
 // Doc is a parsed subtitle file that can be rebuilt with some cues dropped.
@@ -34,8 +35,16 @@ type Doc struct {
 type part struct {
 	cue        int      // -1 for non-cue chunk
 	lines      []string // srt/vtt: its lines without line endings
-	start, end int
+	start, end int      // srt/vtt: without the line ending after the last line
+	attached   int      // blocks joined by attachToLastCue
 }
+
+// maxAttached bounds attachToLastCue: real cues have at most a few blank
+// lines inside; a long run of loose text blocks stays separate (and fast).
+const maxAttached = 20
+
+// isIndexLine: an .srt cue number, also with a stray byte-order mark before it.
+func isIndexLine(l string) bool { return digitsOnly.MatchString(strings.TrimPrefix(l, "\ufeff")) }
 
 var (
 	errNoCues     = errors.New("no subtitle cues recognised")
@@ -44,6 +53,7 @@ var (
 	assDialogue   = regexp.MustCompile(`(?i)^\s*dialogue\s*:`)
 	blankLineSep  = regexp.MustCompile(`\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*`)
 	digitsOnly    = regexp.MustCompile(`^\s*\d+\s*$`)
+	timingArrow   = regexp.MustCompile(`\d\s*-->\s*\d`)
 	srtTimeLeft   = regexp.MustCompile(`^\s*([0-9:.,]+)\s*-->`)
 	utf8BOM       = []byte{0xEF, 0xBB, 0xBF}
 	supportedExts = map[string]bool{".srt": true, ".sub": true, ".ass": true, ".ssa": true, ".vtt": true}
@@ -247,15 +257,20 @@ func (d *Doc) parseBlocks(s string) {
 		bs, be := off0+sp[0], off0+sp[1]
 		blk := s[bs:be]
 		lines, at := linesAt(blk, bs)
-		lineEnd := func(k int) int { // where line k-1 ends, including its line ending
-			if k < len(at) {
-				return at[k]
+		lineEnd := func(k int) int { // where the text of line k-1 ends, before its line ending
+			if k >= len(at) {
+				return be
 			}
-			return be
+			e := at[k] - 1 // the \n
+			if e > bs && s[e-1] == '\r' {
+				e--
+			}
+			return e
 		}
 		var times []int
 		for i, l := range lines {
-			if strings.Contains(l, "-->") {
+			// a timing line has digits on both sides of the arrow; "Go -->" in dialogue is text
+			if strings.Contains(l, "-->") && timingArrow.MatchString(l) {
 				times = append(times, i)
 			}
 		}
@@ -269,6 +284,7 @@ func (d *Doc) parseBlocks(s string) {
 		}
 		// where each cue starts: its timing line, or the index/id line just before it
 		starts := make([]int, len(times))
+		prevNum := -1 // number of the previous cue in this block
 		for k, t := range times {
 			starts[k] = t
 			lo := 0
@@ -276,12 +292,24 @@ func (d *Doc) parseBlocks(s string) {
 				lo = times[k-1] + 1
 			}
 			if t-1 < lo {
+				prevNum = -1
 				continue
 			}
 			prev := lines[t-1]
-			if digitsOnly.MatchString(prev) ||
-				(d.Format == "vtt" && k == 0 && !strings.HasPrefix(prev, "WEBVTT") && strings.TrimSpace(prev) != "") {
+			num, nerr := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(prev, "\ufeff")))
+			// inside glued cues a number is only the next index if it follows
+			// on from the previous one; "42" said in dialogue stays dialogue
+			if isIndexLine(prev) && (k == 0 || prevNum < 0 || (nerr == nil && num == prevNum+1)) {
 				starts[k] = t - 1
+				prevNum = num
+				if nerr != nil {
+					prevNum = -1
+				}
+			} else {
+				if d.Format == "vtt" && k == 0 && !strings.HasPrefix(prev, "WEBVTT") && strings.TrimSpace(prev) != "" {
+					starts[k] = t - 1
+				}
+				prevNum = -1
 			}
 		}
 		if len(times) == 1 && starts[0] == 0 {
@@ -315,6 +343,9 @@ func (d *Doc) attachToLastCue(lines []string, end int) bool {
 	if last.cue < 0 {
 		return false
 	}
+	if last.attached >= maxAttached {
+		return false
+	}
 	if d.Format == "vtt" {
 		first := strings.TrimSpace(lines[0])
 		for _, kw := range []string{"NOTE", "STYLE", "REGION", "WEBVTT"} {
@@ -325,7 +356,14 @@ func (d *Doc) attachToLastCue(lines []string, end int) bool {
 	}
 	last.lines = append(append(append([]string{}, last.lines...), ""), lines...)
 	last.end = end
-	d.Cues[last.cue].Text += "\n\n" + strings.Join(lines, "\n")
+	last.attached++
+	more := strings.Join(lines, "\n")
+	c := &d.Cues[last.cue]
+	c.Text += "\n\n" + more
+	if c.extra != "" {
+		c.extra += "\n\n"
+	}
+	c.extra += more
 	return true
 }
 
@@ -398,12 +436,11 @@ func (d *Doc) Build(drop map[int]bool) []byte { return d.build(drop, true) }
 
 func (d *Doc) build(drop map[int]bool, renumber bool) []byte {
 	src := d.src
+	if len(d.parts) == 0 {
+		return d.encode(src)
+	}
 	var out strings.Builder
 	out.Grow(len(src))
-	if len(d.parts) == 0 {
-		out.WriteString(src)
-		return d.encode(out.String())
-	}
 	out.WriteString(src[:d.parts[0].start])
 	n, last := 0, -1
 	for i, p := range d.parts {
@@ -411,13 +448,21 @@ func (d *Doc) build(drop map[int]bool, renumber bool) []byte {
 			continue
 		}
 		if last >= 0 {
-			// the blank lines that followed the previous kept part
-			out.WriteString(src[d.parts[last].end:d.parts[last+1].start])
+			// between two kept parts: of the original gaps around the removed
+			// parts (if any), keep the one with the most line breaks, so cues
+			// are never glued together and no blank line appears from nowhere
+			gap := ""
+			for k := last + 1; k <= i; k++ {
+				if g := src[d.parts[k-1].end:d.parts[k].start]; strings.Count(g, "\n") > strings.Count(gap, "\n") || gap == "" {
+					gap = g
+				}
+			}
+			out.WriteString(gap)
 		}
 		text := src[p.start:p.end]
 		if p.cue >= 0 && d.Format == "srt" {
 			n++
-			if renumber && len(p.lines) > 0 && digitsOnly.MatchString(p.lines[0]) {
+			if renumber && len(p.lines) > 0 && isIndexLine(p.lines[0]) {
 				k := strings.IndexByte(text, '\n')
 				if k < 0 {
 					k = len(text)
@@ -432,15 +477,9 @@ func (d *Doc) build(drop map[int]bool, renumber bool) []byte {
 		out.WriteString(text)
 		last = i
 	}
-	res := out.String()
-	if last >= 0 && last < len(d.parts)-1 && (d.Format == "srt" || d.Format == "vtt") &&
-		d.parts[last].end == d.parts[last+1].start {
-		// the last kept cue was followed by a dropped cue in the same block:
-		// its line ending now comes from the file's own ending below
-		res = strings.TrimSuffix(strings.TrimSuffix(res, "\n"), "\r")
-	}
-	res += src[d.parts[len(d.parts)-1].end:]
-	return d.encode(res)
+	// the file's own ending (also when every part was removed)
+	out.WriteString(src[d.parts[len(d.parts)-1].end:])
+	return d.encode(out.String())
 }
 
 // encode writes text back in the file's own encoding.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -200,4 +201,35 @@ func TestChangeDuringSaveIsRefused(t *testing.T) {
 	if _, err := os.Stat(p + ".srtclean-tmp"); err == nil {
 		t.Fatal("temp file left behind")
 	}
+}
+
+// TestDiskFullKeepsOriginal: a real full filesystem (RX_SMALLFS = a small
+// tmpfs, Linux/root only). The temp file cannot be written: nothing changes.
+func TestDiskFullKeepsOriginal(t *testing.T) {
+	dir := os.Getenv("RX_SMALLFS")
+	if dir == "" {
+		t.Skip("set RX_SMALLFS to a small tmpfs")
+	}
+	var sb strings.Builder
+	sb.WriteString("1\n00:00:01,000 --> 00:00:02,000\nDownloaded from YTS.MX\n\n")
+	for i := 2; sb.Len() < 40000; i++ {
+		fmt.Fprintf(&sb, "%d\n00:01:01,000 --> 00:01:02,000\nSome ordinary dialogue line here.\n\n", i)
+	}
+	p := filepath.Join(dir, "full.srt")
+	if err := os.WriteFile(p, []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fr := ScanFile(p)
+	_, err := CleanFile(fr, CleanOptions{Overwrite: true})
+	t.Logf("err=%v final=%v", err, finalErr(err))
+	if err == nil || finalErr(err) {
+		t.Fatal("want a retryable error")
+	}
+	if b, _ := os.ReadFile(p); string(b) != sb.String() {
+		t.Fatal("original changed on a full disk")
+	}
+	if _, err := os.Stat(p + ".srtclean-tmp"); err == nil {
+		t.Fatal("temp file left behind")
+	}
+	os.Remove(p)
 }

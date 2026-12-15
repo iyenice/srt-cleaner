@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -159,6 +161,17 @@ func ScanFile(path string) *FileReport {
 		if v == Promo && positional[why] && c.Index >= 10 && c.Index < n-tail {
 			v, why = Suspect, why+" (mid-film)"
 		}
+		// a damaged file can glue the next cue (or loose dialogue) to a promo
+		// cue: then show it, never tick it
+		if v == Promo {
+			if timingInText.MatchString(c.Text) {
+				v, why = Suspect, why+" (also holds a timing line: may contain another cue)"
+			} else if c.extra != "" {
+				if v2, _ := Classify(c.extra); v2 != Promo {
+					v, why = Suspect, why+" (text after a blank line is not promo)"
+				}
+			}
+		}
 		if v != Keep {
 			// copy the text: c.Text points into the whole file, which a
 			// preview row would otherwise keep in memory
@@ -223,7 +236,8 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 	}
 	d, err := Parse(fr.Path, b)
 	if err != nil {
-		return 0, err
+		// it parsed at the scan, so it has changed since
+		return 0, fmt.Errorf("%w (%v)", errFileChanged, err)
 	}
 	// everything but the removed cues must come back byte-for-byte: encoding,
 	// byte-order mark, line endings, blank lines. If this file cannot, leave it.
@@ -253,13 +267,19 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 		ext := filepath.Ext(fr.Path)
 		target = strings.TrimSuffix(fr.Path, ext) + ".clean" + ext
 	} else if o.Backup {
-		bak := fr.Path + ".bak"
-		if _, err := os.Stat(bak); os.IsNotExist(err) {
-			if err := os.WriteFile(bak, b, 0o644); err != nil {
-				return 0, fmt.Errorf("backup failed, file not changed: %v", err)
+		if err := writeBackup(fr.Path+".bak", b); err != nil {
+			return 0, err
+		}
+	}
+	// never replace a read-only .clean copy, or anything that is not a plain file
+	if !o.Overwrite {
+		if tst, err := os.Lstat(target); err == nil {
+			if !tst.Mode().IsRegular() {
+				return 0, fmt.Errorf("%w: %s exists and is not a plain file", errUnsafe, filepath.Base(target))
 			}
-		} else if err != nil {
-			return 0, fmt.Errorf("cannot check backup, file not changed: %v", err)
+			if tst.Mode().Perm()&0o200 == 0 {
+				return 0, fmt.Errorf("%w: %s", errReadOnly, filepath.Base(target))
+			}
 		}
 	}
 	tmp := target + ".srtclean-tmp"
@@ -270,16 +290,28 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 			return 0, fmt.Errorf("%w: %s is left over from an interrupted save; check it, then delete it", errUnsafe, filepath.Base(p))
 		}
 	}
-	if err := writeSynced(tmp, out); err != nil {
-		os.Remove(tmp)
+	if err := writeSynced(tmp, out, st.Mode().Perm()); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			os.Remove(tmp)
+		}
 		return 0, err
 	}
 	if err := hook("written"); err != nil {
 		os.Remove(tmp)
 		return 0, err
 	}
-	// last look: someone may have saved the file while it was being cleaned
-	if nst, err := os.Stat(fr.Path); err != nil || nst.Size() != st.Size() || !nst.ModTime().Equal(st.ModTime()) {
+	// last look: someone may have saved the file while it was being cleaned.
+	// Compare the bytes too: some shares keep modified times only to 2 seconds.
+	nst, err := os.Stat(fr.Path)
+	if err != nil {
+		os.Remove(tmp)
+		return 0, err
+	}
+	if nst.Size() != st.Size() || !nst.ModTime().Equal(st.ModTime()) {
+		os.Remove(tmp)
+		return 0, errFileChanged
+	}
+	if now, err := os.ReadFile(fr.Path); err != nil || !bytes.Equal(now, b) {
 		os.Remove(tmp)
 		if err != nil {
 			return 0, err
@@ -334,10 +366,37 @@ func verifyRebuild(d *Doc, drop map[int]bool, out []byte, name string) error {
 	return nil
 }
 
-// writeSynced writes and flushes the file to disk before it is swapped in,
-// so a power cut cannot leave an empty file in place of the subtitle.
-func writeSynced(p string, b []byte) error {
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+// writeBackup keeps the original as name.ext.bak. An existing backup (an
+// older original) is never replaced. It is written to a temp file and renamed,
+// so a backup that failed half-way (full disk) can never be taken for a good one.
+func writeBackup(bak string, b []byte) error {
+	if st, err := os.Lstat(bak); err == nil {
+		if !st.Mode().IsRegular() {
+			return fmt.Errorf("%w: %s exists and is not a plain file", errUnsafe, filepath.Base(bak))
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("cannot check backup, file not changed: %v", err)
+	}
+	tmp := bak + ".srtclean-tmp"
+	if err := writeSynced(tmp, b, 0o644); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			os.Remove(tmp)
+		}
+		return fmt.Errorf("backup failed, file not changed: %v", err)
+	}
+	if err := os.Rename(tmp, bak); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("backup failed, file not changed: %v", err)
+	}
+	return nil
+}
+
+// writeSynced creates p (it must not exist yet) and flushes it to disk before
+// it is swapped in, so a power cut cannot leave an empty file in place of the
+// subtitle. perm is the original's permission bits.
+func writeSynced(p string, b []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm|0o200)
 	if err != nil {
 		return err
 	}
@@ -349,7 +408,11 @@ func writeSynced(p string, b []byte) error {
 		f.Close()
 		return err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return err
+	}
+	// keep the original's permission bits (not narrowed by the umask)
+	return os.Chmod(p, perm|0o200)
 }
 
 // replaceFile swaps the cleaned temp file in. Some SMB shares refuse
@@ -362,6 +425,9 @@ func replaceFile(tmp, target string) error {
 		}
 	}
 	old := target + ".srtclean-old"
+	if _, err := os.Lstat(old); err == nil {
+		return fmt.Errorf("%w: %s appeared during the save", errUnsafe, filepath.Base(old))
+	}
 	if err := os.Rename(target, old); err != nil {
 		if os.IsNotExist(err) {
 			return os.Rename(tmp, target)
@@ -380,6 +446,9 @@ func replaceFile(tmp, target string) error {
 	os.Remove(old)
 	return nil
 }
+
+// timingInText: a timestamp like 00:00:03,000 or 0:01:02.50 inside cue text.
+var timingInText = regexp.MustCompile(`\d:\d\d[:.,]\d\d`)
 
 // testHook lets the Windows qualification tests stop a save at a given stage
 // (written, replace, aside), as a crash or a failing rename would. It is
