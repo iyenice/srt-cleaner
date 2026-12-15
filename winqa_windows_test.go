@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 	sc := bufio.NewScanner(cfg)
 	for sc.Scan() {
 		if k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "="); ok && !strings.HasPrefix(k, "#") {
-			if !filepath.IsAbs(v) && v != "" {
+			if !filepath.IsAbs(v) && v != "" && k != "SRTCLEAN_PREP" && k != "SRTCLEAN_PREP_SECONDS" {
 				v = filepath.Join(dir, v)
 			}
 			os.Setenv(k, v)
