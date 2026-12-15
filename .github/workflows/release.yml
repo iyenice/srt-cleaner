@@ -1,7 +1,7 @@
 name: release
 
 # Notes go in .github/release-notes/v<version>.md. Then either push a tag
-# like v0.4.2, or press "Run workflow" on the Actions tab and type 0.4.2.
+# like v1.0.0, or press "Run workflow" on the Actions tab and type 1.0.0.
 # The exe is built here, tested, and attached to a new GitHub release.
 on:
   push:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version without the v, e.g. 0.4.2 (must match appVersion in settings.go)"
+        description: "Version without the v, e.g. 1.0.0 (must match appVersion in settings.go)"
         required: true
 
 permissions:

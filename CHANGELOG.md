@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0 (2026-12-15)
+
+First stable release. Same app as 0.4.2, with the version number set to 1.0.0.
+
 ## 0.4.2 (2026-12-15)
 
 From the engineering audit and the Windows qualification of 15 Dec 2026.
