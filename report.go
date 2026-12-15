@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const maxLogSize = 8 << 20
+
 func equalFold(a, b string) bool { return strings.EqualFold(a, b) }
 
 // relName shows a path relative to the scan root it came from (like the old log).
@@ -50,6 +52,10 @@ func (l *logWriter) Printf(f string, a ...interface{}) {
 func (l *logWriter) save() string {
 	p := filepath.Join(dataDir(), "srtclean.log")
 	os.MkdirAll(filepath.Dir(p), 0o755)
+	// a 10,000-file clean writes about 4 MB; keep the current log plus one older one
+	if st, err := os.Stat(p); err == nil && st.Size() > maxLogSize {
+		os.Rename(p, filepath.Join(dataDir(), "srtclean.old.log"))
+	}
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return ""

@@ -53,8 +53,13 @@ func FuzzParse(f *testing.F) {
 		for i := range d.Cues {
 			all[i] = true
 		}
-		d.Build(all)
-		d.Build(map[int]bool{0: true})
+		if err := verifyRebuild(d, all, d.Build(all), name); err != nil {
+			t.Fatalf("dropping every cue fails the safety check: %v\nin=%q", err, b)
+		}
+		one := map[int]bool{0: true}
+		if err := verifyRebuild(d, one, d.Build(one), name); err != nil {
+			t.Fatalf("dropping cue 1 fails the safety check: %v\nin=%q", err, b)
+		}
 	})
 }
 

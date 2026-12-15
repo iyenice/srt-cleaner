@@ -45,6 +45,9 @@ The app is portable: `settings.json`, `rules.txt`, `srtclean.log` and `srtclean-
 ### Safety
 
 - A file that changed since the scan is refused; scan again.
+- Read-only files are refused, never unlocked.
+- The cleaned text is read back before it replaces the original; if it is not exactly the original minus the ticked cues, the file is left alone.
+- A save that failed because of the network, a lock or a full disk can be retried with Clean; nothing was changed.
 - Saving writes a temp file and swaps it in. If the share refuses the swap, the original is moved aside and restored on failure.
 - UTF-16 files are saved as UTF-8 with a BOM. 8-bit files (cp1254 Turkish and similar) keep their bytes exactly.
 
@@ -54,8 +57,10 @@ Rules live in [`rules.go`](rules.go); the tests lock in every case.
 
 | Kind | Example | Result |
 |---|---|---|
-| Site names, "downloaded from", adverts, betting, Telegram | `Downloaded from YTS.BZ` | promo anywhere |
-| Credit with "by" | `Subtitles by X`, `Captions by VITAC` | promo anywhere |
+| Site names, betting | `YTS.BZ`, `OpenSubtitles`, `1xBet` | promo anywhere |
+| Advert phrases, "downloaded from", Telegram | `Downloaded from YTS.BZ` | promo only with a link or known site in the cue, otherwise a check row |
+| Subtitle/caption credit with "by" and a name | `Subtitles by X`, `Captions by VITAC` | promo anywhere; "Subtitles by the way" is kept |
+| Translator/encoder credit | `Translated by X`, `Ripped by X` | promo in the first 10 cues or the last 10%; check row mid-film |
 | Credit label with a colon | `Subtitles: Arigon` | promo in the first 10 cues or the last 10% of the file (at least 15 cues); check row mid-film |
 | "More information at" + link | `MÁS INFORMACIÓN EN WWW.…COM.` | promo near the start or end; check row mid-film |
 | A line that is only a website, or dialogue with a domain | `www.rickandmorty.com.` | check row only, never removed automatically |

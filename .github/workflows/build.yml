@@ -22,6 +22,8 @@ jobs:
         run: go vet . && GOOS=windows GOARCH=amd64 go vet .
       - name: Test
         run: go test .
+      - name: Known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: Build Windows exe
         run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o SRT-Cleaner.exe .
       - uses: actions/upload-artifact@v4

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -32,6 +33,20 @@ type FileReport struct {
 	Err      error
 	Skipped  string
 	Result   string // filled in after cleaning
+	LastErr  string // last failed save that is worth retrying (network, lock, disk full)
+}
+
+// Errors that a retry cannot fix: the rows are locked until the next scan.
+var (
+	errFileChanged = errors.New("file changed since the scan, scan again")
+	errReadOnly    = errors.New("file is read-only, not changed (clear Read-only in its Properties to allow cleaning)")
+	errUnsafe      = errors.New("safety check failed, file not changed")
+	errStranded    = errors.New("could not put the cleaned file in place")
+)
+
+// finalErr: true for errors where retrying without a new scan is pointless.
+func finalErr(err error) bool {
+	return errors.Is(err, errFileChanged) || errors.Is(err, errReadOnly) || errors.Is(err, errUnsafe) || errors.Is(err, errStranded)
 }
 
 // skipDir: Synology / Windows housekeeping folders that never hold real subtitles.
@@ -91,8 +106,13 @@ func Collect(roots []string, recursive bool, cancel func() bool) (files, hidden 
 				}
 				return nil
 			}
+			if low := strings.ToLower(de.Name()); strings.HasSuffix(low, ".srtclean-old") || strings.HasSuffix(low, ".srtclean-tmp") {
+				errs = append(errs, fmt.Errorf("%s: left over from an interrupted save; check it, then delete it (an -old file may hold the original)", p))
+				return nil
+			}
 			if isSubtitle(p) {
-				if strings.HasPrefix(de.Name(), "._") || isHidden(de) {
+				// links are not followed: cleaning one would replace the link, not its target
+				if strings.HasPrefix(de.Name(), "._") || isHidden(de) || de.Type()&fs.ModeSymlink != 0 {
 					hidden = append(hidden, p)
 					return nil
 				}
@@ -146,7 +166,27 @@ func ScanFile(path string) *FileReport {
 			fr.Hits = append(fr.Hits, &Hit{File: fr, Cue: c, Verdict: v, Reason: why, Remove: v == Promo})
 		}
 	}
+	guardRunawayRules(fr, n)
 	return fr
+}
+
+// guardRunawayRules: one of your own "remove" rules that hits many lines of a
+// single file is probably too broad (a common word). Those rows are shown but
+// not ticked, so nothing is removed without you looking.
+func guardRunawayRules(fr *FileReport, cues int) {
+	count := map[string]int{}
+	for _, h := range fr.Hits {
+		if strings.HasPrefix(h.Reason, userRulePrefix) {
+			count[h.Reason]++
+		}
+	}
+	limit := max(5, cues/20)
+	for _, h := range fr.Hits {
+		if n := count[h.Reason]; n > limit {
+			h.Verdict, h.Remove = Suspect, false
+			h.Reason += fmt.Sprintf(" (matched %d lines in this file, not ticked)", n)
+		}
+	}
 }
 
 // CleanOptions mirrors the two save modes of the old app.
@@ -171,7 +211,11 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 		return 0, err
 	}
 	if st.Size() != fr.Size || !st.ModTime().Equal(fr.ModTime) {
-		return 0, fmt.Errorf("file changed since the scan, scan again")
+		return 0, errFileChanged
+	}
+	// overwrite mode never clears Read-only: that protection is yours
+	if o.Overwrite && st.Mode().Perm()&0o200 == 0 {
+		return 0, errReadOnly
 	}
 	b, err := os.ReadFile(fr.Path)
 	if err != nil {
@@ -184,15 +228,20 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 	// safety: the cue at each index must still be the one the user saw
 	for i := range drop {
 		if i >= len(d.Cues) {
-			return 0, fmt.Errorf("file changed since the scan, scan again")
+			return 0, errFileChanged
 		}
 	}
 	for _, h := range fr.Hits {
 		if h.Remove && d.Cues[h.Cue.Index].Text != h.Cue.Text {
-			return 0, fmt.Errorf("file changed since the scan, scan again")
+			return 0, errFileChanged
 		}
 	}
 	out := d.Build(drop)
+	// read the result back before it replaces anything: it must hold exactly
+	// the cues that were not ticked, with the same timing and text
+	if err := verifyRebuild(d, drop, out, fr.Path); err != nil {
+		return 0, fmt.Errorf("%w: %v", errUnsafe, err)
+	}
 
 	target := fr.Path
 	if !o.Overwrite {
@@ -209,7 +258,7 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 		}
 	}
 	tmp := target + ".srtclean-tmp"
-	if err := os.WriteFile(tmp, out, 0o644); err != nil {
+	if err := writeSynced(tmp, out); err != nil {
 		os.Remove(tmp)
 		return 0, err
 	}
@@ -225,6 +274,51 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 		}
 	}
 	return len(drop), nil
+}
+
+// verifyRebuild parses the rebuilt file and checks that it holds exactly the
+// kept cues of d, in order, with unchanged timing and text.
+func verifyRebuild(d *Doc, drop map[int]bool, out []byte, name string) error {
+	var want []Cue
+	for _, c := range d.Cues {
+		if !drop[c.Index] {
+			want = append(want, c)
+		}
+	}
+	d2, err := Parse(name, out)
+	if err != nil {
+		if len(want) == 0 && errors.Is(err, errNoCues) {
+			return nil // every cue was removed
+		}
+		return fmt.Errorf("cleaned file does not parse: %v", err)
+	}
+	if len(d2.Cues) != len(want) {
+		return fmt.Errorf("cleaned file has %d cues, expected %d", len(d2.Cues), len(want))
+	}
+	for i, c := range want {
+		if d2.Cues[i].Text != c.Text || d2.Cues[i].Time != c.Time {
+			return fmt.Errorf("cue %d would change", c.Index+1)
+		}
+	}
+	return nil
+}
+
+// writeSynced writes and flushes the file to disk before it is swapped in,
+// so a power cut cannot leave an empty file in place of the subtitle.
+func writeSynced(p string, b []byte) error {
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // replaceFile swaps the cleaned temp file in. Some SMB shares refuse
@@ -243,7 +337,7 @@ func replaceFile(tmp, target string) error {
 	}
 	if err := os.Rename(tmp, target); err != nil {
 		if rerr := os.Rename(old, target); rerr != nil {
-			return fmt.Errorf("could not replace the file; original kept as %s and cleaned copy as %s: %v", filepath.Base(old), filepath.Base(tmp), err)
+			return fmt.Errorf("%w; original kept as %s and cleaned copy as %s: %v", errStranded, filepath.Base(old), filepath.Base(tmp), err)
 		}
 		return err
 	}

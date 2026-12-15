@@ -53,6 +53,7 @@ type app struct {
 	scanRoots     []string
 	busy          bool
 	cancel        atomic.Bool
+	ctxRow        int // row under the last right-click: -1 = empty space, -2 = keyboard menu
 }
 
 // ---------- preview table model ----------
@@ -83,6 +84,9 @@ func (m *hitModel) Value(row, col int) interface{} {
 	case 4:
 		if h.State != "" {
 			return h.State
+		}
+		if h.File.LastErr != "" && h.Remove {
+			return "not saved, press Clean to retry: " + h.File.LastErr
 		}
 		if h.Verdict == Promo {
 			return "promo · " + h.Reason
@@ -117,7 +121,7 @@ func (m *hitModel) StyleCell(st *walk.CellStyle) {
 	}
 	h := m.hits[st.Row()]
 	switch {
-	case strings.HasPrefix(h.State, "error"):
+	case strings.HasPrefix(h.State, "error"), h.State == "" && h.File.LastErr != "" && h.Remove:
 		st.TextColor = walk.RGB(190, 30, 30)
 	case h.State != "":
 		st.TextColor = walk.RGB(130, 130, 130)
@@ -133,7 +137,7 @@ func main() {
 		return
 	}
 	customRules.Store(loadUserRules())
-	a := &app{s: loadSettings(), model: &hitModel{}}
+	a := &app{s: loadSettings(), model: &hitModel{}, ctxRow: -2}
 	a.model.onChange = a.updateSummary
 	if err := a.build(); err != nil {
 		walk.MsgBox(nil, "SRT Cleaner", err.Error(), walk.MsgBoxIconError)
@@ -300,12 +304,21 @@ func (a *app) build() error {
 												AssignTo:        &a.table,
 												CheckBoxes:      true,
 												MultiSelection:  true,
-												OnItemActivated: a.guard(a.showHitFile),
+												OnItemActivated: a.guard(func() { a.showFileOf(a.table.CurrentIndex()) }),
+												OnMouseDown: func(x, y int, button walk.MouseButton) {
+													if button == walk.RightButton {
+														a.ctxRow = a.table.IndexAt(x, y)
+													}
+												},
 												ContextMenuItems: []MenuItem{
 													Action{Text: "Always remove lines like this…", OnTriggered: a.guard(func() { a.teach(ruleKindRemove) })},
 													Action{Text: "Never flag lines like this…", OnTriggered: a.guard(func() { a.teach(ruleKindKeep) })},
 													Separator{},
-													Action{Text: "Show file in Explorer", OnTriggered: a.guard(a.showHitFile)},
+													Action{Text: "Show file in Explorer", OnTriggered: a.guard(func() {
+														if i := a.menuRow(); i >= 0 {
+															a.showFileOf(i)
+														}
+													})},
 													Action{Text: "Open my rules (rules.txt)", OnTriggered: a.guard(a.openRulesFile)},
 												},
 												Columns: []TableViewColumn{
@@ -607,7 +620,7 @@ func (a *app) tickedCount() int {
 }
 
 func (a *app) updateSummary() {
-	var promo, check, ticked, removed, failed int
+	var promo, check, ticked, removed, failed, retry int
 	files := map[*FileReport]bool{}
 	doneFiles := map[*FileReport]bool{}
 	for _, h := range a.model.hits {
@@ -629,18 +642,24 @@ func (a *app) updateSummary() {
 		if h.Remove {
 			ticked++
 			files[h.File] = true
+			if h.File.LastErr != "" {
+				retry++
+			}
 		}
 	}
 	pending := fmt.Sprintf("%d promo + %d to check  ·  %d ticked in %d file(s) will be removed", promo, check, ticked, len(files))
 	switch {
 	case len(a.model.hits) == 0:
 		a.summary.SetText("Nothing to remove.")
-	case removed == 0 && failed == 0:
+	case removed == 0 && failed == 0 && retry == 0:
 		a.summary.SetText(pending)
 	default:
 		done := fmt.Sprintf("Done: %d cue(s) removed from %d file(s)", removed, len(doneFiles))
 		if failed > 0 {
-			done += fmt.Sprintf("  ·  %d cue(s) NOT removed because of errors (red rows, details in the Log tab)", failed)
+			done += fmt.Sprintf("  ·  %d cue(s) NOT removed: scan again first (red rows, details in the Log tab)", failed)
+		}
+		if retry > 0 {
+			done += fmt.Sprintf("  ·  %d cue(s) not saved yet: press Clean to retry (red rows)", retry)
 		}
 		if promo+check > 0 {
 			done += "  ·  still listed: " + pending
@@ -685,8 +704,22 @@ func (a *app) invalidatePreview() {
 	a.summary.SetText("Folders or options changed — press Scan & preview again.")
 }
 
-func (a *app) showHitFile() {
-	i := a.table.CurrentIndex()
+// menuRow: the row a context-menu command applies to. A right-click on empty
+// space gives -1 (and a hint), never the previously selected row.
+func (a *app) menuRow() int {
+	i := a.ctxRow
+	a.ctxRow = -2
+	if i == -2 { // opened from the keyboard: the focused row
+		i = a.table.CurrentIndex()
+	}
+	if i < 0 || i >= len(a.model.hits) {
+		a.setStatus("Right-click a row in the preview, not the empty space below it.")
+		return -1
+	}
+	return i
+}
+
+func (a *app) showFileOf(i int) {
 	if i < 0 || i >= len(a.model.hits) {
 		return
 	}
@@ -703,9 +736,8 @@ func (a *app) teach(kind string) {
 	if a.busy {
 		return
 	}
-	i := a.table.CurrentIndex()
-	if i < 0 || i >= len(a.model.hits) {
-		a.setStatus("Select a row in the preview first, then right-click it.")
+	i := a.menuRow()
+	if i < 0 {
 		return
 	}
 	title, explain := "Always remove", "Every line that contains this text will be removed (ticked) from now on:"
@@ -813,7 +845,7 @@ func (a *app) scan() {
 			lw.Printf("  ERROR  %v\n", e)
 		}
 		for _, h := range hidden {
-			lw.Printf("  HIDDEN %s  (not scanned: hidden file)\n", relName(roots, h))
+			lw.Printf("  HIDDEN %s  (not scanned: hidden file or link)\n", relName(roots, h))
 		}
 		a.mw.Synchronize(func() {
 			a.progress.SetRange(0, max(1, len(files)))
@@ -890,6 +922,9 @@ func (a *app) scan() {
 			len(reports), breakdown, promo, len(pfiles), check, skippedTxt, len(hidden))
 		if len(hits) == 0 {
 			msg = fmt.Sprintf("Scanned %d files (%s): nothing to remove. %s, %d hidden not scanned.", len(reports), breakdown, skippedTxt, len(hidden))
+		}
+		if len(errs) > 0 {
+			msg += fmt.Sprintf(" %d problem(s) listed in the Log tab.", len(errs))
 		}
 		lw.Printf("\n%s\n", msg)
 		a.mw.Synchronize(func() {
@@ -969,12 +1004,19 @@ func (a *app) clean() {
 			n1, name, f, cerr := i+1, rel, fr, err
 			a.mw.Synchronize(func() {
 				// table state is only touched on the UI thread
-				if cerr != nil {
+				switch {
+				case cerr != nil && finalErr(cerr):
+					// the file changed, is read-only or failed the safety check: rows stay locked until a new scan
 					f.Result = "error"
+					f.LastErr = ""
 					for _, h := range f.Hits {
 						h.State = "error: " + cerr.Error()
 					}
-				} else {
+				case cerr != nil:
+					// network, lock or disk problem: nothing was changed, the rows stay ticked for a retry
+					f.LastErr = cerr.Error()
+				default:
+					f.LastErr = ""
 					f.Result = "fixed"
 					for _, h := range f.Hits {
 						switch {

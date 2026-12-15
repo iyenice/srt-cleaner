@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased (audit of 15 Dec 2026, not yet a version)
+
+Detection (precision first: leaving an advert beats deleting dialogue)
+- Weak advert phrases ("downloaded from", "watch movies online", "become a VIP member", "advertise your product") only count as promo next to a link or a known subtitle/torrent site; without one they are yellow check rows.
+- "Official … site" needs the colon of the real YIFY line. "Telegram" needs a handle, a t.me link or a channel. "Open subtitles" and "titlovi" need the site name, not the plain words.
+- Credit lines need a name after "by": "Encoded by the Enigma machine", "Subtitles by the way…", "Translated by whom?" are kept. Translator and encoder credits ("Translated by", "Ripped by", "Corrections by"…) and "promo code" only count at the start or end of a file.
+- Added credit labels in other languages (Altyazı:, Çeviri:, Untertitel:, Sous-titres :, Subtítulos por, Prijevod: …), start or end of a file only. "Captioning made possible / sponsored by" is now recognised.
+- Labelled corpus in `testdata/corpus.tsv` (62 promo, 70 dialogue lines) with an accuracy test that fails if any dialogue line would be removed.
+
+Safety
+- Before a file is replaced, the cleaned text is read back and must hold exactly the unticked cues with unchanged timing and text, or the file is left alone.
+- The new file is flushed to disk before it replaces the original.
+- Read-only files are no longer overwritten; they are refused with a message (writing `.clean` copies still works).
+- A save that failed for a reason a retry can fix (network, lock, full disk) leaves its rows ticked and red: press Clean again. A file that changed since the scan, is read-only or failed the safety check stays locked until a new scan.
+- Leftover `.srtclean-tmp` / `.srtclean-old` files from an interrupted save are listed in the scan log. Linked files are not scanned.
+- One of your own "remove" rules that hits more than 5 lines (or 5% of a file) is shown but not ticked in that file.
+
+Other
+- Scanning is about 12x faster and no longer keeps whole files in memory for the preview (10,000 files: 69 s and 18 MB instead of about 14 min and 1 GB on the test machine).
+- Right-clicking empty space in the preview no longer applies to the last selected row.
+- `srtclean.log` is moved to `srtclean.old.log` when it passes 8 MB.
+- GitHub build runs `govulncheck`.
+
 ## 0.4.1 (2026-12-15)
 
 Fixes from a full code review:
