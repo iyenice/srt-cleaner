@@ -166,9 +166,13 @@ func ScanFile(path string) *FileReport {
 		if v == Promo {
 			if timingInText.MatchString(c.Text) {
 				v, why = Suspect, why+" (also holds a timing line: may contain another cue)"
-			} else if c.extra != "" {
-				if v2, _ := Classify(c.extra); v2 != Promo {
-					v, why = Suspect, why+" (text after a blank line is not promo)"
+			} else {
+				// every block after a blank line must be promo on its own
+				for _, x := range c.extra {
+					if v2, _ := Classify(x); v2 != Promo {
+						v, why = Suspect, why+" (text after a blank line is not promo)"
+						break
+					}
 				}
 			}
 		}
@@ -380,9 +384,10 @@ func writeBackup(bak string, b []byte) error {
 	}
 	tmp := bak + ".srtclean-tmp"
 	if err := writeSynced(tmp, b, 0o644); err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			os.Remove(tmp)
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%w: %s is left over from an interrupted save; check it, then delete it", errUnsafe, filepath.Base(tmp))
 		}
+		os.Remove(tmp)
 		return fmt.Errorf("backup failed, file not changed: %v", err)
 	}
 	if err := os.Rename(tmp, bak); err != nil {
@@ -443,7 +448,11 @@ func replaceFile(tmp, target string) error {
 		}
 		return err
 	}
-	os.Remove(old)
+	// the cleaned file is in place; the original copy may be briefly held by a
+	// virus scanner or player. If it stays, the next scan lists it.
+	for i := 0; i < 3 && os.Remove(old) != nil; i++ {
+		time.Sleep(200 * time.Millisecond)
+	}
 	return nil
 }
 

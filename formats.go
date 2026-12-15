@@ -13,10 +13,10 @@ import (
 
 // Cue is one subtitle entry, independent of file format.
 type Cue struct {
-	Index int    // 0-based position in the file
-	Time  string // display only, e.g. "00:00:02,000"
-	Text  string // raw text including tags
-	extra string // text after a blank line inside the cue (see attachToLastCue)
+	Index int      // 0-based position in the file
+	Time  string   // display only, e.g. "00:00:02,000"
+	Text  string   // raw text including tags
+	extra []string // text blocks after blank lines inside the cue (see attachToLastCue)
 }
 
 // Doc is a parsed subtitle file that can be rebuilt with some cues dropped.
@@ -53,7 +53,7 @@ var (
 	assDialogue   = regexp.MustCompile(`(?i)^\s*dialogue\s*:`)
 	blankLineSep  = regexp.MustCompile(`\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*`)
 	digitsOnly    = regexp.MustCompile(`^\s*\d+\s*$`)
-	timingArrow   = regexp.MustCompile(`\d\s*-->\s*\d`)
+	timingArrow   = regexp.MustCompile(`\d[^\d\n]{0,4}-->[^\d\n]{0,4}\d`) // spaces of any kind around the arrow
 	srtTimeLeft   = regexp.MustCompile(`^\s*([0-9:.,]+)\s*-->`)
 	utf8BOM       = []byte{0xEF, 0xBB, 0xBF}
 	supportedExts = map[string]bool{".srt": true, ".sub": true, ".ass": true, ".ssa": true, ".vtt": true}
@@ -360,10 +360,7 @@ func (d *Doc) attachToLastCue(lines []string, end int) bool {
 	more := strings.Join(lines, "\n")
 	c := &d.Cues[last.cue]
 	c.Text += "\n\n" + more
-	if c.extra != "" {
-		c.extra += "\n\n"
-	}
-	c.extra += more
+	c.extra = append(c.extra, more)
 	return true
 }
 

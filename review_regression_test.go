@@ -342,3 +342,43 @@ func TestReview_GluedNumberLineDropped(t *testing.T) {
 		t.Errorf("dialogue line \"42\" removed: %q", got)
 	}
 }
+
+// Re-verification findings of the same reviewer (N3-N5).
+
+// N3: two loose blocks after a promo cue, the first promo-like, the second
+// dialogue: the dialogue must not be removed.
+func TestReview_ExtraWithPromoAndDialogue(t *testing.T) {
+	in := "1\n00:00:01,000 --> 00:00:02,000\nDownloaded from YTS.MX\n\nVisit www.yts.mx\n\nI love you, Mary.\n\n2\n00:00:05,000 --> 00:00:06,000\nBye\n"
+	p, fr := scanned(t, "x.srt", in)
+	for _, h := range fr.Hits {
+		if h.Remove {
+			t.Errorf("ticked: %q (%s)", h.Cue.Text, h.Reason)
+		}
+	}
+	CleanFile(fr, CleanOptions{Overwrite: true})
+	if b, _ := os.ReadFile(p); !strings.Contains(string(b), "Mary") {
+		t.Errorf("dialogue removed: %q", b)
+	}
+}
+
+// N4: a no-break space around the arrow is still a timing line.
+func TestReview_NBSPArrow(t *testing.T) {
+	in := "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nDownloaded from YTS.MX\n\n3\n00:00:05,000 --> 00:00:06,000\nBye\n"
+	d, err := Parse("s.srt", []byte(in))
+	if err != nil || len(d.Cues) != 3 || d.Cues[0].Text != "Hello" {
+		t.Fatalf("cues: %v %+v", err, d.Cues)
+	}
+}
+
+// N5: a leftover temp file of an interrupted backup is a final error.
+func TestReview_LeftoverBackupTempIsFinal(t *testing.T) {
+	p, fr := scanned(t, "b.srt", promoSRT)
+	os.WriteFile(p+".bak.srtclean-tmp", []byte("x"), 0o644)
+	_, err := CleanFile(fr, CleanOptions{Overwrite: true, Backup: true})
+	if !finalErr(err) {
+		t.Fatalf("want a final error, got %v", err)
+	}
+	if b, _ := os.ReadFile(p + ".bak.srtclean-tmp"); string(b) != "x" {
+		t.Error("leftover changed")
+	}
+}
