@@ -50,6 +50,9 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	os.Stdout, os.Stderr = out, out
+	if prep := os.Getenv("SRTCLEAN_PREP"); prep == "1" {
+		os.Exit(winqaPrep(out))
+	}
 	flag.Set("test.v", "true")
 	flag.Set("test.count", "1")
 	start := time.Now()
@@ -390,4 +393,37 @@ func TestWinEnumerate(t *testing.T) {
 
 func isSupportedExt(low string) bool {
 	return supportedExts[strings.ToLower(filepath.Ext(low))]
+}
+
+// winqaPrep (SRTCLEAN_PREP=1): only prepares files for the GUI checks and
+// exits. SRTCLEAN_PREP_READONLY: files (";") to mark Read-only.
+// SRTCLEAN_PREP_LOCK: a file to hold open with no sharing for
+// SRTCLEAN_PREP_SECONDS (default 300), like a player keeping it open.
+func winqaPrep(out *os.File) int {
+	for _, p := range strings.Split(os.Getenv("SRTCLEAN_PREP_READONLY"), ";") {
+		if p == "" {
+			continue
+		}
+		name, _ := syscall.UTF16PtrFromString(p)
+		a, err := syscall.GetFileAttributes(name)
+		if err == nil {
+			err = syscall.SetFileAttributes(name, a|syscall.FILE_ATTRIBUTE_READONLY)
+		}
+		fmt.Fprintf(out, "readonly %s: %v\n", p, err)
+	}
+	if p := os.Getenv("SRTCLEAN_PREP_LOCK"); p != "" {
+		secs := 300
+		fmt.Sscan(os.Getenv("SRTCLEAN_PREP_SECONDS"), &secs)
+		name, _ := syscall.UTF16PtrFromString(p)
+		h, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+		fmt.Fprintf(out, "lock %s for %ds: %v\n", p, secs, err)
+		out.Sync()
+		if err == nil {
+			time.Sleep(time.Duration(secs) * time.Second)
+			syscall.CloseHandle(h)
+			fmt.Fprintf(out, "lock released\n")
+		}
+	}
+	fmt.Fprintf(out, "PREP DONE\n")
+	return 0
 }
