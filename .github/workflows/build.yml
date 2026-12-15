@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, "audit-*"]
   pull_request:
 
 permissions:
@@ -15,17 +15,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          # the exact Go release the distributed exe is built with
+          go-version: "1.24.7"
       - name: Format
         run: test -z "$(gofmt -l .)"
       - name: Vet
         run: go vet . && GOOS=windows GOARCH=amd64 go vet .
       - name: Test
-        run: go test .
-      - name: Known vulnerabilities
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go test -count=1 .
+      - name: Race detector
+        run: go test -race -count=1 .
       - name: Build Windows exe
-        run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o SRT-Cleaner.exe .
+        run: |
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o SRT-Cleaner.exe .
+          sha256sum SRT-Cleaner.exe
+          stat -c "size %s" SRT-Cleaner.exe
+      - name: Install govulncheck (pinned, checksum-verified)
+        # x/vuln v1.9.0 needs Go 1.26 to build; GOTOOLCHAIN=auto fetches it through the checksum database
+        run: GOTOOLCHAIN=auto go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      - name: Known vulnerabilities (source, Go 1.24.7 standard library)
+        run: $(go env GOPATH)/bin/govulncheck -show verbose ./...
+      - name: Known vulnerabilities (Windows build)
+        run: GOOS=windows GOARCH=amd64 $(go env GOPATH)/bin/govulncheck -show verbose ./...
+      - name: Known vulnerabilities (the built exe)
+        run: $(go env GOPATH)/bin/govulncheck -mode=binary -show verbose SRT-Cleaner.exe
       - uses: actions/upload-artifact@v4
         with:
           name: SRT-Cleaner
