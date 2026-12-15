@@ -317,6 +317,11 @@ func TestReview_TruncatedBackupTrustedOnRetry(t *testing.T) {
 	if err := os.WriteFile(p, []byte(orig), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { // leave the small disk as it was for the next test
+		os.Remove(p)
+		os.Remove(p + ".bak")
+		exec.Command("mount", "-o", "remount,size=64k", dir).Run()
+	})
 	fr := ScanFile(p)
 	_, err := CleanFile(fr, CleanOptions{Overwrite: true, Backup: true})
 	bak, _ := os.ReadFile(p + ".bak")
@@ -380,5 +385,14 @@ func TestReview_LeftoverBackupTempIsFinal(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(p + ".bak.srtclean-tmp"); string(b) != "x" {
 		t.Error("leftover changed")
+	}
+}
+
+// N2: a number said in dialogue inside glued cues, when the first cue has no
+// index line, stays with its cue.
+func TestReview_GluedNoIndexNumber(t *testing.T) {
+	in := "00:00:01,000 --> 00:00:02,000\nHow many?\n42\n00:00:03,000 --> 00:00:04,000\nPROMO\n"
+	if got := rxBuild(t, "n.srt", in, 1); !strings.Contains(got, "42") {
+		t.Errorf("dialogue '42' removed: %q", got)
 	}
 }

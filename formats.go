@@ -299,7 +299,9 @@ func (d *Doc) parseBlocks(s string) {
 			num, nerr := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(prev, "\ufeff")))
 			// inside glued cues a number is only the next index if it follows
 			// on from the previous one; "42" said in dialogue stays dialogue
-			if isIndexLine(prev) && (k == 0 || prevNum < 0 || (nerr == nil && num == prevNum+1)) {
+			// (with no known previous number, it stays text: a stray number may
+			// remain in the file, but dialogue is never removed with a promo cue)
+			if isIndexLine(prev) && (k == 0 || (nerr == nil && prevNum >= 0 && num == prevNum+1)) {
 				starts[k] = t - 1
 				prevNum = num
 				if nerr != nil {
