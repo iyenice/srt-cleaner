@@ -22,17 +22,19 @@ type Cue struct {
 type Doc struct {
 	Format   string // srt, vtt, microdvd, ass
 	Encoding string // utf-8, utf-8-bom, utf-16le, utf-16be, 8-bit
-	nl       string
+	src      string // decoded text, without trailing zero padding
+	pad      string // trailing zero padding, written back as it was
+	bom      bool   // UTF-16: the file started with a byte-order mark
 	parts    []part // file in order: cues and non-cue chunks (headers, styles…)
-	head     string // leading blank lines (srt/vtt)
-	tail     string // trailing whitespace after the last block (srt/vtt)
 	Cues     []Cue
 }
 
+// part is a byte range of src. Text between two parts (blank lines) is kept
+// exactly as it was; Build only cuts parts out.
 type part struct {
-	raw   string
-	cue   int // -1 for non-cue chunk
-	lines []string
+	cue        int      // -1 for non-cue chunk
+	lines      []string // srt/vtt: its lines without line endings
+	start, end int
 }
 
 var (
@@ -49,14 +51,14 @@ var (
 
 // decode turns file bytes into a Go string, reporting the encoding.
 // 8-bit files (cp1252, cp1254 …) are kept byte-for-byte; only ASCII is matched.
-func decode(b []byte) (string, string) {
+func decode(b []byte) (string, string, bool) {
 	switch {
 	case bytes.HasPrefix(b, utf8BOM):
-		return string(b[3:]), "utf-8-bom"
+		return string(b[3:]), "utf-8-bom", true
 	case len(b) >= 2 && b[0] == 0xFF && b[1] == 0xFE:
-		return decode16(b[2:], false), "utf-16le"
+		return decode16(b[2:], false), "utf-16le", true
 	case len(b) >= 2 && b[0] == 0xFE && b[1] == 0xFF:
-		return decode16(b[2:], true), "utf-16be"
+		return decode16(b[2:], true), "utf-16be", true
 	}
 	// UTF-16 without BOM: lots of zero bytes in odd/even positions
 	if len(b) >= 64 {
@@ -71,16 +73,32 @@ func decode(b []byte) (string, string) {
 			}
 		}
 		if oddZero > 20 && evenZero < 4 {
-			return decode16(b, false), "utf-16le"
+			return decode16(b, false), "utf-16le", false
 		}
 		if evenZero > 20 && oddZero < 4 {
-			return decode16(b, true), "utf-16be"
+			return decode16(b, true), "utf-16be", false
 		}
 	}
 	if isUTF8(b) {
-		return string(b), "utf-8"
+		return string(b), "utf-8", false
 	}
-	return string(b), "8-bit"
+	return string(b), "8-bit", false
+}
+
+func encode16(s string, be, bom bool) []byte {
+	u := utf16.Encode([]rune(s))
+	out := make([]byte, 0, 2*len(u)+2)
+	if bom {
+		u = append([]uint16{0xFEFF}, u...)
+	}
+	for _, c := range u {
+		if be {
+			out = append(out, byte(c>>8), byte(c))
+		} else {
+			out = append(out, byte(c), byte(c>>8))
+		}
+	}
+	return out
 }
 
 func isUTF8(b []byte) bool { return utf8.Valid(b) }
@@ -99,16 +117,46 @@ func decode16(b []byte, be bool) string {
 
 // Parse reads any supported subtitle format.
 func Parse(name string, b []byte) (*Doc, error) {
-	s, enc := decode(b)
+	s, enc, bom := decode(b)
+	return parseText(name, s, enc, bom)
+}
+
+// decodeAs reads b in an encoding that is already known (the original file's),
+// so a cleaned file is checked as what it is, not re-guessed.
+func decodeAs(b []byte, enc string, bom bool) (string, error) {
+	switch enc {
+	case "utf-8-bom":
+		if !bytes.HasPrefix(b, utf8BOM) {
+			return "", errors.New("byte-order mark missing")
+		}
+		return string(b[3:]), nil
+	case "utf-16le", "utf-16be":
+		mark := []byte{0xFF, 0xFE}
+		if enc == "utf-16be" {
+			mark = []byte{0xFE, 0xFF}
+		}
+		if bom {
+			if !bytes.HasPrefix(b, mark) {
+				return "", errors.New("byte-order mark missing")
+			}
+			b = b[2:]
+		}
+		if len(b)%2 != 0 {
+			return "", errors.New("odd number of bytes for UTF-16")
+		}
+		return decode16(b, enc == "utf-16be"), nil
+	}
+	return string(b), nil
+}
+
+func parseText(name, s, enc string, bom bool) (*Doc, error) {
 	// interrupted copies are often padded with zero bytes at the end
-	s = strings.TrimRight(s, "\x00")
-	if strings.ContainsRune(s, 0) {
+	trimmed := strings.TrimRight(s, "\x00")
+	if strings.ContainsRune(trimmed, 0) {
 		return nil, errBinary
 	}
-	d := &Doc{Encoding: enc, nl: "\n"}
-	if strings.Contains(s, "\r\n") {
-		d.nl = "\r\n"
-	}
+	d := &Doc{Encoding: enc, bom: bom, src: trimmed, pad: s[len(trimmed):]}
+	s = trimmed
 	ext := strings.ToLower(filepath.Ext(name))
 	switch {
 	case ext == ".ass" || ext == ".ssa":
@@ -159,27 +207,52 @@ func hasMicroDVD(s string) bool {
 }
 
 func (d *Doc) parseLines(s string, cueOf func(string) (bool, string, string)) {
-	lines := strings.SplitAfter(s, "\n")
-	for _, l := range lines {
+	off := 0
+	for _, l := range strings.SplitAfter(s, "\n") {
 		if l == "" {
 			continue
 		}
+		start, end := off, off+len(l)
+		off = end
 		if ok, t, text := cueOf(strings.TrimRight(l, "\r\n")); ok {
-			d.parts = append(d.parts, part{raw: l, cue: len(d.Cues)})
+			d.parts = append(d.parts, part{cue: len(d.Cues), start: start, end: end})
 			d.Cues = append(d.Cues, Cue{Index: len(d.Cues), Time: t, Text: text})
 		} else {
-			d.parts = append(d.parts, part{raw: l, cue: -1})
+			d.parts = append(d.parts, part{cue: -1, start: start, end: end})
 		}
+	}
+}
+
+// linesAt splits a block into lines without their endings, and returns where
+// each line starts in src (block starts at off). Same lines as replacing
+// "\r\n" with "\n" and splitting at "\n".
+func linesAt(blk string, off int) (lines []string, at []int) {
+	ls := 0
+	for {
+		at = append(at, off+ls)
+		nl := strings.IndexByte(blk[ls:], '\n')
+		if nl < 0 {
+			return append(lines, blk[ls:]), at
+		}
+		lines = append(lines, strings.TrimSuffix(blk[ls:ls+nl], "\r"))
+		ls += nl + 1
 	}
 }
 
 func (d *Doc) parseBlocks(s string) {
 	body := strings.TrimLeft(s, "\r\n")
-	d.head = s[:len(s)-len(body)]
+	off0 := len(s) - len(body)
 	trimmed := strings.TrimRight(body, "\r\n \t")
-	d.tail = body[len(trimmed):]
-	for _, blk := range splitBlocks(trimmed) {
-		lines := strings.Split(strings.ReplaceAll(blk, "\r\n", "\n"), "\n")
+	for _, sp := range splitBlockSpans(trimmed) {
+		bs, be := off0+sp[0], off0+sp[1]
+		blk := s[bs:be]
+		lines, at := linesAt(blk, bs)
+		lineEnd := func(k int) int { // where line k-1 ends, including its line ending
+			if k < len(at) {
+				return at[k]
+			}
+			return be
+		}
 		var times []int
 		for i, l := range lines {
 			if strings.Contains(l, "-->") {
@@ -187,11 +260,11 @@ func (d *Doc) parseBlocks(s string) {
 			}
 		}
 		vttHeader := d.Format == "vtt" && strings.HasPrefix(lines[0], "WEBVTT")
-		if len(times) == 0 && d.attachToLastCue(blk, lines) {
+		if len(times) == 0 && d.attachToLastCue(lines, be) {
 			continue
 		}
 		if len(times) == 0 || (times[0] > 2 && !vttHeader) {
-			d.parts = append(d.parts, part{raw: blk, cue: -1, lines: lines})
+			d.parts = append(d.parts, part{cue: -1, lines: lines, start: bs, end: be})
 			continue
 		}
 		// where each cue starts: its timing line, or the index/id line just before it
@@ -212,22 +285,20 @@ func (d *Doc) parseBlocks(s string) {
 			}
 		}
 		if len(times) == 1 && starts[0] == 0 {
-			d.addCue(blk, lines, times[0]) // the normal case: one block = one cue
+			d.addCue(lines, times[0], bs, be) // the normal case: one block = one cue
 			continue
 		}
 		// several cues without blank lines between them (or a header glued to
 		// the first cue): split, so dropping one never takes its neighbours along
 		if starts[0] > 0 {
-			pre := lines[:starts[0]]
-			d.parts = append(d.parts, part{raw: strings.Join(pre, "\n"), cue: -1, lines: pre})
+			d.parts = append(d.parts, part{cue: -1, lines: lines[:starts[0]], start: bs, end: lineEnd(starts[0])})
 		}
 		for k := range times {
 			end := len(lines)
 			if k+1 < len(starts) {
 				end = starts[k+1]
 			}
-			cl := lines[starts[k]:end]
-			d.addCue(strings.Join(cl, "\n"), cl, times[k]-starts[k])
+			d.addCue(lines[starts[k]:end], times[k]-starts[k], at[starts[k]], lineEnd(end))
 		}
 	}
 }
@@ -236,7 +307,7 @@ func (d *Doc) parseBlocks(s string) {
 // that cue's text, split off by a blank line inside the cue. It is checked and
 // dropped together with its cue, so removing a promo cue never leaves its
 // second half behind as loose text. VTT NOTE/STYLE/REGION blocks stay apart.
-func (d *Doc) attachToLastCue(raw string, lines []string) bool {
+func (d *Doc) attachToLastCue(lines []string, end int) bool {
 	if len(d.parts) == 0 {
 		return false
 	}
@@ -253,7 +324,7 @@ func (d *Doc) attachToLastCue(raw string, lines []string) bool {
 		}
 	}
 	last.lines = append(append(append([]string{}, last.lines...), ""), lines...)
-	last.raw += "\n\n" + raw
+	last.end = end
 	d.Cues[last.cue].Text += "\n\n" + strings.Join(lines, "\n")
 	return true
 }
@@ -261,10 +332,19 @@ func (d *Doc) attachToLastCue(raw string, lines []string) bool {
 // splitBlocks splits at blank lines. It does the same as
 // blankLineSep.Split(s, -1) (checked in the tests), in one pass.
 func splitBlocks(s string) []string {
-	if s == "" {
-		return []string{""}
-	}
 	var out []string
+	for _, sp := range splitBlockSpans(s) {
+		out = append(out, s[sp[0]:sp[1]])
+	}
+	return out
+}
+
+// splitBlockSpans returns the byte ranges of the blocks between blank lines.
+func splitBlockSpans(s string) [][2]int {
+	if s == "" {
+		return [][2]int{{0, 0}}
+	}
+	var out [][2]int
 	start := 0
 	for i := 0; i < len(s); i++ {
 		j := i
@@ -281,11 +361,11 @@ func splitBlocks(s string) []string {
 		for e := blankLineAt(s, end); e >= 0; e = blankLineAt(s, end) {
 			end = e
 		}
-		out = append(out, s[start:i])
+		out = append(out, [2]int{start, i})
 		start = end
 		i = end - 1
 	}
-	return append(out, s[start:])
+	return append(out, [2]int{start, len(s)})
 }
 
 // blankLineAt matches [ \t]*\r?\n at k and returns the index after it, or -1.
@@ -302,57 +382,82 @@ func blankLineAt(s string, k int) int {
 	return -1
 }
 
-func (d *Doc) addCue(raw string, lines []string, ti int) {
+func (d *Doc) addCue(lines []string, ti, start, end int) {
 	t := ""
 	if m := srtTimeLeft.FindStringSubmatch(lines[ti]); m != nil {
 		t = m[1]
 	}
-	d.parts = append(d.parts, part{raw: raw, cue: len(d.Cues), lines: lines})
+	d.parts = append(d.parts, part{cue: len(d.Cues), lines: lines, start: start, end: end})
 	d.Cues = append(d.Cues, Cue{Index: len(d.Cues), Time: t, Text: strings.Join(lines[ti+1:], "\n")})
 }
 
-// Build writes the document back without the cues in drop.
-// UTF-16 files come back as UTF-8 with BOM; 8-bit files keep their bytes.
-func (d *Doc) Build(drop map[int]bool) []byte {
+// Build writes the document back without the cues in drop, renumbering .srt
+// cues. Everything else (blank lines, line endings, encoding, byte-order mark,
+// zero padding) is written back exactly as it was in the file.
+func (d *Doc) Build(drop map[int]bool) []byte { return d.build(drop, true) }
+
+func (d *Doc) build(drop map[int]bool, renumber bool) []byte {
+	src := d.src
 	var out strings.Builder
-	switch d.Format {
-	case "srt", "vtt":
-		n := 0
-		first := true
-		out.WriteString(d.head)
-		for _, p := range d.parts {
-			if p.cue >= 0 && drop[p.cue] {
-				continue
-			}
-			if !first {
-				out.WriteString(d.nl + d.nl)
-			}
-			first = false
-			lines := p.lines
-			if p.cue >= 0 && d.Format == "srt" {
-				n++
-				if len(lines) > 0 && digitsOnly.MatchString(lines[0]) {
-					lines = append([]string{strconv.Itoa(n)}, lines[1:]...)
+	out.Grow(len(src))
+	if len(d.parts) == 0 {
+		out.WriteString(src)
+		return d.encode(out.String())
+	}
+	out.WriteString(src[:d.parts[0].start])
+	n, last := 0, -1
+	for i, p := range d.parts {
+		if p.cue >= 0 && drop[p.cue] {
+			continue
+		}
+		if last >= 0 {
+			// the blank lines that followed the previous kept part
+			out.WriteString(src[d.parts[last].end:d.parts[last+1].start])
+		}
+		text := src[p.start:p.end]
+		if p.cue >= 0 && d.Format == "srt" {
+			n++
+			if renumber && len(p.lines) > 0 && digitsOnly.MatchString(p.lines[0]) {
+				k := strings.IndexByte(text, '\n')
+				if k < 0 {
+					k = len(text)
 				}
+				cr := ""
+				if strings.HasSuffix(text[:k], "\r") {
+					cr = "\r"
+				}
+				text = strconv.Itoa(n) + cr + text[k:]
 			}
-			out.WriteString(strings.Join(lines, d.nl))
 		}
-		if d.tail == "" {
-			out.WriteString(d.nl)
-		} else {
-			out.WriteString(d.tail)
-		}
-	default:
-		for _, p := range d.parts {
-			if p.cue >= 0 && drop[p.cue] {
-				continue
-			}
-			out.WriteString(p.raw)
-		}
+		out.WriteString(text)
+		last = i
 	}
-	b := []byte(out.String())
-	if d.Encoding == "utf-8-bom" || strings.HasPrefix(d.Encoding, "utf-16") {
-		b = append(append([]byte{}, utf8BOM...), b...)
+	res := out.String()
+	if last >= 0 && last < len(d.parts)-1 && (d.Format == "srt" || d.Format == "vtt") &&
+		d.parts[last].end == d.parts[last+1].start {
+		// the last kept cue was followed by a dropped cue in the same block:
+		// its line ending now comes from the file's own ending below
+		res = strings.TrimSuffix(strings.TrimSuffix(res, "\n"), "\r")
 	}
-	return b
+	res += src[d.parts[len(d.parts)-1].end:]
+	return d.encode(res)
 }
+
+// encode writes text back in the file's own encoding.
+func (d *Doc) encode(s string) []byte {
+	s += d.pad
+	switch d.Encoding {
+	case "utf-8-bom":
+		return append(append([]byte{}, utf8BOM...), s...)
+	case "utf-16le":
+		return encode16(s, false, d.bom)
+	case "utf-16be":
+		return encode16(s, true, d.bom)
+	}
+	return []byte(s)
+}
+
+// reproduces reports whether the file can be written back byte-for-byte when
+// nothing is removed. If not (an invalid UTF-16 sequence, an odd byte count),
+// cleaning it would change more than the removed cues, so it is refused.
+func (d *Doc) reproduces(orig []byte) bool { return bytes.Equal(d.build(nil, false), orig) }

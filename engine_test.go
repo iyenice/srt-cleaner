@@ -155,9 +155,15 @@ func TestUTF16AndOtherFormats(t *testing.T) {
 	if fr.Encoding != "utf-16le" || len(fr.Hits) != 1 {
 		t.Fatalf("%+v", fr)
 	}
-	CleanFile(fr, CleanOptions{Overwrite: true})
-	got, _ := os.ReadFile(p)
-	if !strings.Contains(string(got), "1\r\n00:00:03,000 --> 00:00:04,000\r\nMerhaba dünya") {
+	if _, err := CleanFile(fr, CleanOptions{Overwrite: true}); err != nil {
+		t.Fatal(err)
+	}
+	// the file stays UTF-16LE with its BOM (approved 15 Dec 2026: preserve encoding)
+	want := []byte{0xFF, 0xFE}
+	for _, r := range "1\r\n00:00:03,000 --> 00:00:04,000\r\nMerhaba dünya\r\n" {
+		want = append(want, byte(r), byte(r>>8))
+	}
+	if got, _ := os.ReadFile(p); string(got) != string(want) {
 		t.Fatalf("%q", got)
 	}
 
@@ -169,7 +175,7 @@ func TestUTF16AndOtherFormats(t *testing.T) {
 		t.Fatalf("ass hits %d", len(fr.Hits))
 	}
 	CleanFile(fr, CleanOptions{Overwrite: true})
-	got, _ = os.ReadFile(pa)
+	got, _ := os.ReadFile(pa)
 	if strings.Contains(string(got), "YTS") || !strings.Contains(string(got), "Hello, there") {
 		t.Fatalf("%s", got)
 	}

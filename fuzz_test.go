@@ -53,6 +53,10 @@ func FuzzParse(f *testing.F) {
 		for i := range d.Cues {
 			all[i] = true
 		}
+		// UTF-8 and 8-bit text always writes back byte for byte
+		if !strings.HasPrefix(d.Encoding, "utf-16") && !d.reproduces(b) {
+			t.Fatalf("%s %s does not reproduce: %q", name, d.Encoding, b)
+		}
 		if err := verifyRebuild(d, all, d.Build(all), name); err != nil {
 			t.Fatalf("dropping every cue fails the safety check: %v\nin=%q", err, b)
 		}
@@ -88,7 +92,8 @@ func TestEdgeCases(t *testing.T) {
 	if _, err := CleanFile(fr, CleanOptions{Overwrite: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(p); string(got) != "1\n00:00:01,000 --> 00:00:02,000\nHello\n" {
+	// the file had no line ending at the end, and still has none
+	if got, _ := os.ReadFile(p); string(got) != "1\n00:00:01,000 --> 00:00:02,000\nHello" {
 		t.Fatalf("noeol: %q", got)
 	}
 
@@ -114,8 +119,15 @@ func TestEdgeCases(t *testing.T) {
 	if fr.Encoding != "utf-16be" || len(fr.Hits) != 1 {
 		t.Fatalf("be: %+v", fr)
 	}
-	CleanFile(fr, CleanOptions{Overwrite: true})
-	if got, _ := os.ReadFile(p); !bytes.Contains(got, []byte("Çok güzel")) || !bytes.HasPrefix(got, utf8BOM) {
+	if _, err := CleanFile(fr, CleanOptions{Overwrite: true}); err != nil {
+		t.Fatal(err)
+	}
+	// stays UTF-16BE with its BOM (approved 15 Dec 2026: preserve encoding)
+	wantBE := []byte{0xFE, 0xFF}
+	for _, r := range "1\n00:00:03,000 --> 00:00:04,000\nÇok güzel\n" {
+		wantBE = append(wantBE, byte(r>>8), byte(r))
+	}
+	if got, _ := os.ReadFile(p); !bytes.Equal(got, wantBE) {
 		t.Fatalf("be out: %q", got)
 	}
 
@@ -231,7 +243,8 @@ func TestMergedCuesAndNUL(t *testing.T) {
 	}
 	CleanFile(fr, CleanOptions{Overwrite: true})
 	got, _ := os.ReadFile(p)
-	if string(got) != "1\n00:00:03,000 --> 00:00:04,000\nHello there\n\n2\n00:00:05,000 --> 00:00:06,000\nBye\n" {
+	// the cues had no blank lines between them, and still have none
+	if string(got) != "1\n00:00:03,000 --> 00:00:04,000\nHello there\n2\n00:00:05,000 --> 00:00:06,000\nBye\n" {
 		t.Fatalf("merged: %q", got)
 	}
 	// VTT header glued to the first cue: header survives
@@ -240,7 +253,8 @@ func TestMergedCuesAndNUL(t *testing.T) {
 	fr = ScanFile(p)
 	CleanFile(fr, CleanOptions{Overwrite: true})
 	got, _ = os.ReadFile(p)
-	if string(got) != "WEBVTT\n\n00:03.000 --> 00:04.000\nHi\n" {
+	// header survives; the file had no blank line after it, and still has none
+	if string(got) != "WEBVTT\n00:03.000 --> 00:04.000\nHi\n" {
 		t.Fatalf("glued: %q", got)
 	}
 	// zero-padded (interrupted copy): padding trimmed, file still cleaned
@@ -249,6 +263,13 @@ func TestMergedCuesAndNUL(t *testing.T) {
 	fr = ScanFile(p)
 	if len(fr.Hits) != 1 || fr.Skipped != "" {
 		t.Fatalf("padded: %+v", fr)
+	}
+	// the padding is written back as it was: only the promo cue goes
+	if _, err := CleanFile(fr, CleanOptions{Overwrite: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(p); !bytes.Equal(got, append([]byte("1\n00:00:01,000 --> 00:00:02,000\nHi\n"), make([]byte, 500)...)) {
+		t.Fatalf("padded out: %q", got)
 	}
 	// NUL in the middle: binary, skipped
 	p = filepath.Join(dir, "bin.srt")

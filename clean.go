@@ -225,6 +225,11 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// everything but the removed cues must come back byte-for-byte: encoding,
+	// byte-order mark, line endings, blank lines. If this file cannot, leave it.
+	if !d.reproduces(b) {
+		return 0, fmt.Errorf("%w: its %s text cannot be written back exactly (invalid or damaged characters?)", errUnsafe, d.Encoding)
+	}
 	// safety: the cue at each index must still be the one the user saw
 	for i := range drop {
 		if i >= len(d.Cues) {
@@ -285,12 +290,19 @@ func verifyRebuild(d *Doc, drop map[int]bool, out []byte, name string) error {
 			want = append(want, c)
 		}
 	}
-	d2, err := Parse(name, out)
+	text, err := decodeAs(out, d.Encoding, d.bom)
+	if err != nil {
+		return fmt.Errorf("cleaned file is not valid %s: %v", d.Encoding, err)
+	}
+	d2, err := parseText(name, text, d.Encoding, d.bom)
 	if err != nil {
 		if len(want) == 0 && errors.Is(err, errNoCues) {
 			return nil // every cue was removed
 		}
 		return fmt.Errorf("cleaned file does not parse: %v", err)
+	}
+	if !d2.reproduces(out) {
+		return fmt.Errorf("cleaned file cannot be read back as %s without changes", d.Encoding)
 	}
 	if len(d2.Cues) != len(want) {
 		return fmt.Errorf("cleaned file has %d cues, expected %d", len(d2.Cues), len(want))
