@@ -29,7 +29,10 @@ func TestMain(m *testing.M) {
 	exe, _ := os.Executable()
 	dir := filepath.Dir(exe)
 	cfg, err := os.Open(filepath.Join(dir, "winqa.txt"))
-	if err != nil {
+	if err != nil || os.Getenv("WINQA_CHILD_FILE") != "" { // crash child: never touch the parent's results file
+		if cfg != nil {
+			cfg.Close()
+		}
 		os.Exit(m.Run())
 	}
 	sc := bufio.NewScanner(cfg)
