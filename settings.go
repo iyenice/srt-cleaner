@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-const appVersion = "0.4.1"
+const appVersion = "0.4.2"
 
 // Settings are remembered between runs in settings.json next to the exe.
 type Settings struct {
@@ -65,13 +65,15 @@ func dataDir() string {
 func settingsPath() string { return filepath.Join(dataDir(), "settings.json") }
 
 // loadSettings reads settings.json. A missing or damaged file gives the
-// defaults. Settings from a v0.2 install in %APPDATA% are picked up once.
+// defaults. A new copy with no settings of its own takes the servers, options
+// and window size from a v0.2 install in %APPDATA%, but not the folder list:
+// a fresh copy must never open with someone's library already lined up.
 func loadSettings() *Settings {
 	candidates := []string{settingsPath()}
 	if l := legacyDir(); l != "" && l != dataDir() {
 		candidates = append(candidates, filepath.Join(l, "settings.json"))
 	}
-	for _, p := range candidates {
+	for i, p := range candidates {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			continue
@@ -79,6 +81,9 @@ func loadSettings() *Settings {
 		s := defaultSettings()
 		if json.Unmarshal(b, s) != nil {
 			return defaultSettings()
+		}
+		if i > 0 {
+			s.Roots = nil
 		}
 		return s
 	}

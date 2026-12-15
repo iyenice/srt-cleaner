@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased (audit of 15 Dec 2026, not yet a version)
+## 0.4.2 (2026-12-15)
+
+From the engineering audit and the Windows qualification of 15 Dec 2026.
+
+Found in Windows testing
+- A new copy of the app no longer takes the folder list from an old install's settings in `%APPDATA%\SRT Cleaner`. It still takes the servers and options, but it never opens with a library already lined up.
+- After Stop, the status line and the header above the preview now say that the scan or clean was stopped and how far it got ("Scan STOPPED after 1388 of 10000 files…", "Clean STOPPED: 546 of 4284 file(s) handled, the other 3738 untouched…").
+- After a scan or clean, keyboard focus moves to the next step (Clean, or Scan) instead of the top of the window.
+- Shorter status line: zero counts are left out, so it fits a small window. The full text is in its tooltip and in the Log tab.
+
+Encoding (approved change)
+- Files are cleaned by cutting the removed cues out of the original text. UTF-16 LE/BE (with or without BOM), the UTF-8 BOM, 8-bit code pages, line endings, blank lines and other formatting stay exactly as they were. UTF-16 is no longer converted to UTF-8.
+- A file that cannot be reproduced byte for byte is refused with an explanation. Files with nothing to remove are never rewritten.
+
+Build
+- Built with Go 1.26.12 (Go 1.24 no longer gets security fixes).
 
 Detection (precision first: leaving an advert beats deleting dialogue)
 - Weak advert phrases ("downloaded from", "watch movies online", "become a VIP member", "advertise your product") only count as promo next to a link or a known subtitle/torrent site; without one they are yellow check rows.

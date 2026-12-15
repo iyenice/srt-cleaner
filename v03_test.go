@@ -117,3 +117,33 @@ func TestSettingsRoundTrip(t *testing.T) {
 		t.Errorf("damaged settings not replaced by defaults: %+v", got)
 	}
 }
+
+// A fresh portable copy must not inherit the folder list of an old %APPDATA%
+// install (it would open with the real library lined up), only its options.
+func TestLegacySettingsDropFolders(t *testing.T) {
+	dataDirOnce.Do(func() {})
+	old := dataDirPath
+	dataDirPath = t.TempDir()
+	defer func() { dataDirPath = old }()
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg) // os.UserConfigDir on Linux
+	t.Setenv("APPDATA", cfg)         // and on Windows
+	if err := os.MkdirAll(legacyDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(legacyDir(), "settings.json"),
+		[]byte(`{"roots":["\\\\nas\\movies"],"recursive":false,"overwrite":true,"servers":["nas"],"last_server":"nas"}`), 0o644)
+	got := loadSettings()
+	if len(got.Roots) != 0 {
+		t.Errorf("folders taken over from the old install: %v", got.Roots)
+	}
+	if got.Recursive || got.LastServer != "nas" {
+		t.Errorf("options not taken over: %+v", got)
+	}
+	// the copy's own settings keep their folders
+	got.Roots = []string{`D:\Movies`}
+	got.save()
+	if again := loadSettings(); len(again.Roots) != 1 {
+		t.Errorf("own folders lost: %+v", again)
+	}
+}

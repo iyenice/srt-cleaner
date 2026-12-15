@@ -16,6 +16,10 @@ func TestWorstCasePerf(t *testing.T) {
 		"blank-ish lines": "-->\n" + strings.Repeat(" \t\r\n", 1000000),
 		"want more fun":   "-->\n" + strings.Repeat("want more fun like ", 200000),
 	}
+	limit := 8 * time.Second
+	if raceEnabled {
+		limit *= 10
+	}
 	for name, s := range cases {
 		for _, ext := range []string{".srt", ".ass", ".sub"} {
 			start := time.Now()
@@ -26,7 +30,7 @@ func TestWorstCasePerf(t *testing.T) {
 				}
 				d.Build(map[int]bool{0: true})
 			}
-			if el := time.Since(start); el > 8*time.Second {
+			if el := time.Since(start); el > limit {
 				t.Errorf("%s%s took %v", name, ext, el)
 			} else {
 				t.Logf("%-16s %s %v", name, ext, el)

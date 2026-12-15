@@ -53,7 +53,8 @@ type app struct {
 	scanRoots     []string
 	busy          bool
 	cancel        atomic.Bool
-	ctxRow        int // row under the last right-click: -1 = empty space, -2 = keyboard menu
+	ctxRow        int    // row under the last right-click: -1 = empty space, -2 = keyboard menu
+	stopNote      string // shown at the front of the summary after Stop
 }
 
 // ---------- preview table model ----------
@@ -587,7 +588,10 @@ func (a *app) options() CleanOptions {
 
 // ---------- status helpers ----------
 
-func (a *app) setStatus(s string) { a.status.SetText(s) }
+func (a *app) setStatus(s string) {
+	a.status.SetText(s)
+	a.status.SetToolTipText(s) // the whole text, also when a small window cuts the line
+}
 
 func (a *app) setBusy(b bool) {
 	a.busy = b
@@ -607,6 +611,19 @@ func (a *app) setBusy(b bool) {
 	a.overwriteRB.SetEnabled(!b)
 	a.copiesRB.SetEnabled(!b)
 	a.backupCB.SetEnabled(!b && a.overwriteRB.Checked())
+}
+
+// focusNext puts keyboard focus on the next step after a scan or clean
+// (disabling the pressed button would otherwise send it to the top).
+func (a *app) focusNext() {
+	if a.closeWhenDone {
+		return
+	}
+	if a.cleanPB.Enabled() {
+		a.cleanPB.SetFocus()
+	} else {
+		a.scanPB.SetFocus()
+	}
 }
 
 func (a *app) tickedCount() int {
@@ -665,6 +682,9 @@ func (a *app) updateSummary() {
 			done += "  ·  still listed: " + pending
 		}
 		a.summary.SetText(done)
+	}
+	if a.stopNote != "" {
+		a.summary.SetText(a.stopNote + "  ·  " + a.summary.Text())
 	}
 	if ticked > 0 {
 		a.cleanPB.SetText(fmt.Sprintf("Clean %d ticked cue(s)", ticked))
@@ -827,6 +847,7 @@ func (a *app) scan() {
 	roots := append([]string{}, a.s.Roots...)
 	recursive := a.s.Recursive
 	a.cancel.Store(false)
+	a.stopNote = ""
 	a.model.hits = nil
 	a.model.roots = roots
 	a.model.PublishRowsReset()
@@ -853,10 +874,12 @@ func (a *app) scan() {
 		})
 		var reports []*FileReport
 		var hits []*Hit
+		stopped := false
 		last := time.Now()
 		for i, f := range files {
 			if a.cancel.Load() {
-				lw.Printf("  STOPPED by user after %d files\n", i)
+				lw.Printf("  STOPPED by user after %d of %d files\n", i, len(files))
+				stopped = true
 				break
 			}
 			fr := ScanFile(f)
@@ -895,8 +918,8 @@ func (a *app) scan() {
 				if fr.Err != nil {
 					why = fr.Err.Error()
 				}
-				if len(skipNotes) < 2 {
-					skipNotes = append(skipNotes, filepath.Base(fr.Path)+": "+why)
+				if len(skipNotes) < 1 {
+					skipNotes = append(skipNotes, shortNote(filepath.Base(fr.Path)+": "+why, 70))
 				}
 			}
 			for _, h := range fr.Hits {
@@ -908,33 +931,31 @@ func (a *app) scan() {
 				}
 			}
 		}
-		skippedTxt := fmt.Sprintf("%d skipped", skipped)
-		if skipped > 0 {
-			skippedTxt += " (" + strings.Join(skipNotes, "; ")
-			if skipped > len(skipNotes) {
-				skippedTxt += "; more in the Log tab"
-			}
-			skippedTxt += ")"
-		}
 		breakdown := extBreakdown(reports)
 		lw.Printf("\nSubtitle files found: %d  (%s)   hidden files not scanned: %d\n", len(reports), breakdown, len(hidden))
-		msg := fmt.Sprintf("Scanned %d files (%s): %d promo cue(s) in %d file(s) ticked for removal, %d to check (unticked), %s, %d hidden not scanned. Untick anything you want to keep, then press Clean.",
-			len(reports), breakdown, promo, len(pfiles), check, skippedTxt, len(hidden))
-		if len(hits) == 0 {
-			msg = fmt.Sprintf("Scanned %d files (%s): nothing to remove. %s, %d hidden not scanned.", len(reports), breakdown, skippedTxt, len(hidden))
+		note := strings.Join(skipNotes, "; ")
+		if skipped > len(skipNotes) {
+			note += "; more in the Log tab"
 		}
-		if len(errs) > 0 {
-			msg += fmt.Sprintf(" %d problem(s) listed in the Log tab.", len(errs))
-		}
+		msg := scanMessage(scanResult{
+			Scanned: len(reports), Total: len(files),
+			Promo: promo, PromoFiles: len(pfiles), Check: check,
+			Skipped: skipped, SkipNote: note,
+			Hidden: len(hidden), Problems: len(errs), Stopped: stopped,
+		})
 		lw.Printf("\n%s\n", msg)
 		a.mw.Synchronize(func() {
 			a.reports = reports
 			a.scanRoots = roots
 			a.model.hits = hits
 			a.model.PublishRowsReset()
+			if stopped {
+				a.stopNote = fmt.Sprintf("Scan stopped after %d of %d files", len(reports), len(files))
+			}
 			a.setBusy(false)
 			a.updateSummary()
 			a.setStatus(msg)
+			a.focusNext()
 			if a.closeWhenDone {
 				a.mw.Close()
 			}
@@ -958,6 +979,7 @@ func (a *app) clean() {
 	reports := a.reports
 	roots := a.scanRoots
 	a.cancel.Store(false)
+	a.stopNote = ""
 	a.setBusy(true)
 	a.tabs.SetCurrentIndex(0) // stay on Preview: each row turns into "removed ✓" as it is done
 	var todo []*FileReport
@@ -981,10 +1003,12 @@ func (a *app) clean() {
 		lw.Printf("\n%s\n", header(modeName(o)))
 		var fixed []string
 		var cues, errs int
+		handled, stopped := len(todo), false
 		curRoot := ""
 		for i, fr := range todo {
 			if a.cancel.Load() {
 				lw.Printf("  STOPPED by user, %d file(s) left untouched\n", len(todo)-i)
+				handled, stopped = i, true
 				break
 			}
 			if r := rootOf(roots, fr.Path); r != curRoot {
@@ -1060,18 +1084,22 @@ func (a *app) clean() {
 		if errs > 0 {
 			lw.Printf("\nERRORS — %d file(s) could not be written (see above)\n", errs)
 		}
-		done := fmt.Sprintf("Done: %d subtitle files scanned, cleaned %d files (%d promo cues), %d skipped, %d errors, %d cues left unticked.",
-			len(reports), len(fixed), cues, skipped, errs, len(checks))
-		lw.Printf("\n%s\n", done)
+		lw.Printf("\n%d subtitle files scanned, %d skipped.\n", len(reports), skipped)
+		done := cleanMessage(cleanResult{Done: handled, Todo: len(todo), Fixed: len(fixed), Cues: cues, Errors: errs, Unticked: len(checks), Stopped: stopped})
+		lw.Printf("%s\n", done)
 		saved := lw.save()
 		a.mw.Synchronize(func() {
 			a.model.PublishRowsReset()
+			if stopped {
+				a.stopNote = fmt.Sprintf("Clean stopped: %d of %d file(s) done, the rest untouched", handled, len(todo))
+			}
 			a.setBusy(false)
 			a.updateSummary()
 			if saved != "" {
-				done += "  Log saved to " + saved
+				done += "  Log: " + saved
 			}
 			a.setStatus(done)
+			a.focusNext()
 			if a.closeWhenDone {
 				a.mw.Close()
 			}
