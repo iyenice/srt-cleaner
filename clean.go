@@ -19,6 +19,7 @@ type Hit struct {
 	Cue     Cue
 	Verdict Verdict
 	Reason  string
+	rule    string // Reason before guardRunawayRules added its note
 	Remove  bool   // what the user decided in the preview
 	State   string // after cleaning: removed / kept / error
 }
@@ -31,6 +32,7 @@ type FileReport struct {
 	Encoding string
 	Size     int64
 	ModTime  time.Time
+	Cues     int // cues in the file
 	Hits     []*Hit
 	Err      error
 	Skipped  string
@@ -153,53 +155,65 @@ func ScanFile(path string) *FileReport {
 	}
 	fr.Format, fr.Encoding = d.Format, d.Encoding
 	n := len(d.Cues)
-	tail := max(15, n/10)
+	fr.Cues = n
 	for _, c := range d.Cues {
 		v, why := Classify(c.Text)
-		// "Subtitles: X" style labels are only promo at the very start or end;
-		// in the middle of a film they are usually on-screen text or dialogue
-		if v == Promo && positional[why] && c.Index >= 10 && c.Index < n-tail {
-			v, why = Suspect, why+" (mid-film)"
-		}
-		// a damaged file can glue the next cue (or loose dialogue) to a promo
-		// cue: then show it, never tick it
-		if v == Promo {
-			if timingInText.MatchString(c.Text) {
-				v, why = Suspect, why+" (also holds a timing line: may contain another cue)"
-			} else {
-				// every block after a blank line must be promo on its own
-				for _, x := range c.extra {
-					if v2, _ := Classify(x); v2 != Promo {
-						v, why = Suspect, why+" (text after a blank line is not promo)"
-						break
-					}
-				}
-			}
-		}
+		v, why = safeVerdict(v, why, c, n)
 		if v != Keep {
 			// copy the text: c.Text points into the whole file, which a
 			// preview row would otherwise keep in memory
 			c.Text, c.Time = strings.Clone(c.Text), strings.Clone(c.Time)
-			fr.Hits = append(fr.Hits, &Hit{File: fr, Cue: c, Verdict: v, Reason: why, Remove: v == Promo})
+			fr.Hits = append(fr.Hits, &Hit{File: fr, Cue: c, Verdict: v, Reason: why, rule: why, Remove: v == Promo})
 		}
 	}
-	guardRunawayRules(fr, n)
+	guardRunawayRules(fr)
 	return fr
+}
+
+// safeVerdict lowers "promo" to "check" where removing the whole cue could
+// take dialogue along. Everything that ticks a row goes through it: the scan
+// and a rule added from the preview. cues is the number of cues in the file.
+func safeVerdict(v Verdict, why string, c Cue, cues int) (Verdict, string) {
+	if v != Promo {
+		return v, why
+	}
+	// "Subtitles: X" style labels are only promo at the very start or end;
+	// in the middle of a film they are usually on-screen text or dialogue
+	if positional[why] && c.Index >= 10 && c.Index < cues-max(15, cues/10) {
+		return Suspect, why + " (mid-film)"
+	}
+	// Classify only reads the start of a very long cue
+	if len(c.Text) > maxJudged {
+		return Suspect, why + " (very long cue: may contain dialogue)"
+	}
+	// a damaged file can glue the next cue (or loose dialogue) to a promo
+	// cue: then show it, never tick it
+	if timingInText.MatchString(c.Text) {
+		return Suspect, why + " (also holds a timing line: may contain another cue)"
+	}
+	// every block after a blank line must be promo on its own
+	for _, x := range c.extra {
+		if v2, _ := Classify(x); v2 != Promo {
+			return Suspect, why + " (text after a blank line is not promo)"
+		}
+	}
+	return v, why
 }
 
 // guardRunawayRules: one of your own "remove" rules that hits many lines of a
 // single file is probably too broad (a common word). Those rows are shown but
 // not ticked, so nothing is removed without you looking.
-func guardRunawayRules(fr *FileReport, cues int) {
+func guardRunawayRules(fr *FileReport) {
 	count := map[string]int{}
 	for _, h := range fr.Hits {
-		if strings.HasPrefix(h.Reason, userRulePrefix) {
-			count[h.Reason]++
+		if strings.HasPrefix(h.rule, userRulePrefix) {
+			count[h.rule]++
 		}
 	}
-	limit := max(5, cues/20)
+	limit := max(5, fr.Cues/20)
 	for _, h := range fr.Hits {
-		if n := count[h.Reason]; n > limit {
+		// rows that are cleaned, or already marked, stay as they are
+		if n := count[h.rule]; n > limit && h.State == "" && h.Reason == h.rule {
 			h.Verdict, h.Remove = Suspect, false
 			h.Reason += fmt.Sprintf(" (matched %d lines in this file, not ticked)", n)
 		}

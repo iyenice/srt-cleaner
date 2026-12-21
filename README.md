@@ -32,7 +32,7 @@ remove: wannatalkaboutit.com
 keep: www.rickandmorty.com
 ```
 
-Upper and lower case are ignored. `keep` wins over `remove`, and both win over the built-in rules. The file is re-read at every scan.
+Upper and lower case are ignored, also for Turkish İ/i and I/ı. `keep` wins over `remove`, and both win over the built-in rules. The file is re-read at every scan.
 
 The app is portable: `settings.json`, `rules.txt`, `srtclean.log` and `srtclean-crash.log` are kept next to the exe. Nothing is installed and nothing is written elsewhere, unless the exe's folder is read-only (then `%APPDATA%\SRT Cleaner` is used).
 
@@ -49,7 +49,8 @@ The app is portable: `settings.json`, `rules.txt`, `srtclean.log` and `srtclean-
 - The cleaned text is read back before it replaces the original; if it is not exactly the original minus the ticked cues, the file is left alone.
 - A save that failed because of the network, a lock or a full disk can be retried with Clean; nothing was changed.
 - Saving writes a temp file and swaps it in. If the share refuses the swap, the original is moved aside and restored on failure.
-- UTF-16 files are saved as UTF-8 with a BOM. 8-bit files (cp1254 Turkish and similar) keep their bytes exactly.
+- Encoding, line endings and blank lines stay exactly as they were: UTF-16, UTF-8 with or without a BOM, and 8-bit files (cp1254 Turkish and similar). A file that cannot be written back exactly is refused.
+- A very long cue, or one that also holds other text after a blank line, is shown as a check row and never ticked for you.
 
 ## How cues are judged
 
@@ -68,7 +69,7 @@ Rules live in [`rules.go`](rules.go); the tests lock in every case.
 
 ## Building
 
-Go 1.24, from Linux or Windows:
+Go 1.26 (releases are built with 1.26.12), from Linux or Windows:
 
 ```
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o SRT-Cleaner.exe .

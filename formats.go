@@ -44,7 +44,33 @@ type part struct {
 const maxAttached = 20
 
 // isIndexLine: an .srt cue number, also with a stray byte-order mark before it.
-func isIndexLine(l string) bool { return digitsOnly.MatchString(strings.TrimPrefix(l, "\ufeff")) }
+func isIndexLine(l string) bool {
+	if l != "" && allDigits(l) { // nearly every index line; the regex handles the rest
+		return true
+	}
+	return indexLineRegex(l)
+}
+
+func allDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// plainTiming recognises "00:01:02,345 --> 0…", the form nearly every file
+// uses, and returns the start time. false: let the regexes decide.
+func plainTiming(l string) (string, bool) {
+	if len(l) < 18 || l[2] != ':' || l[5] != ':' || (l[8] != ',' && l[8] != '.') || l[12:17] != " --> " ||
+		!allDigits(l[0:2]) || !allDigits(l[3:5]) || !allDigits(l[6:8]) || !allDigits(l[9:12]) || !allDigits(l[17:18]) {
+		return "", false
+	}
+	return l[:12], true
+}
+
+func indexLineRegex(l string) bool { return digitsOnly.MatchString(strings.TrimPrefix(l, "\ufeff")) }
 
 var (
 	errNoCues     = errors.New("no subtitle cues recognised")
@@ -270,7 +296,10 @@ func (d *Doc) parseBlocks(s string) {
 		var times []int
 		for i, l := range lines {
 			// a timing line has digits on both sides of the arrow; "Go -->" in dialogue is text
-			if strings.Contains(l, "-->") && timingArrow.MatchString(l) {
+			if len(l) < 3 || strings.IndexByte(l, '>') < 0 {
+				continue
+			}
+			if _, ok := plainTiming(l); ok || (strings.Contains(l, "-->") && timingArrow.MatchString(l)) {
 				times = append(times, i)
 			}
 		}
@@ -420,8 +449,10 @@ func blankLineAt(s string, k int) int {
 }
 
 func (d *Doc) addCue(lines []string, ti, start, end int) {
-	t := ""
-	if m := srtTimeLeft.FindStringSubmatch(lines[ti]); m != nil {
+	t, ok := plainTiming(lines[ti])
+	if ok {
+		// done
+	} else if m := srtTimeLeft.FindStringSubmatch(lines[ti]); m != nil {
 		t = m[1]
 	}
 	d.parts = append(d.parts, part{cue: len(d.Cues), lines: lines, start: start, end: end})

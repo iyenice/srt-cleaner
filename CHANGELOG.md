@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.1 (2026-12-21)
+
+Fixed
+- A rule added from the preview ("Always remove lines like this…") now passes the same safety checks as a scan. Before, it also ticked rows that hold other text after a blank line or a second cue, and very broad rules, so Clean could have removed dialogue.
+- Adding a rule no longer ticks rows again that you had unticked.
+- A cue longer than 2,000 characters is shown as a check row and never ticked, because only its start is judged.
+- Your own rules ignore case for the Turkish I/ı as well: "altyazı" matches "ALTYAZI".
+- Stop pressed while the folders are still being listed is now reported as stopped, instead of "nothing to remove" or a wrong total.
+
+Faster
+- Several files are read at the same time (4 to 8), and judging a cue takes about half the time. 2,000 files (194 MB) on a 2-core test machine: 3.7 s instead of 11.4 s. Results are identical to 1.0.0. Cleaning still handles one file at a time.
+
 ## 1.0.0 (2026-12-15)
 
 First stable release. Same app as 0.4.2, with the version number set to 1.0.0.

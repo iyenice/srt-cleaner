@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // Verdict says what the cleaner thinks of one cue.
@@ -101,7 +102,9 @@ var (
 // It does the same as replacing tagRe and then spaceRe with " " (see
 // plainTextRegex in the tests), in one pass, because it runs on every cue.
 func plainText(s string) string {
-	s = tagSpace.Replace(s)
+	if strings.IndexByte(s, '\\') >= 0 || strings.IndexByte(s, '|') >= 0 || strings.IndexByte(s, 0) >= 0 {
+		s = tagSpace.Replace(s)
+	}
 	var b strings.Builder
 	b.Grow(len(s))
 	space := false // last byte written was a collapsed space
@@ -134,12 +137,15 @@ func plainText(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
+// maxJudged: Classify reads this many bytes of a cue. Real cues are a few
+// hundred characters; corrupt files can have megabyte "cues" that would make
+// the regexes crawl. safeVerdict never ticks a longer one.
+const maxJudged = 2000
+
 // Classify decides what to do with one cue's text.
 func Classify(text string) (Verdict, string) {
-	// real cues are a few hundred characters; corrupt files can have megabyte
-	// "cues" that would make the regexes crawl
-	if len(text) > 2000 {
-		text = text[:2000]
+	if len(text) > maxJudged {
+		text = text[:maxJudged]
 	}
 	t := plainText(text)
 	if t == "" {
@@ -149,9 +155,11 @@ func Classify(text string) (Verdict, string) {
 	if v, why, ok := customRules.Load().match(t); ok {
 		return v, why
 	}
-	t = turkishI.Replace(t)
+	if !isASCII(t) {
+		t = turkishI.Replace(t)
+	}
 	low := lowerFold(t)
-	ru, ok, weak := firstMatch(promoRules, t, low)
+	ru, ok, weak := firstMatch(promoRules, promoIndex, t, low)
 	if ok {
 		return Promo, ru.reason
 	}
@@ -163,8 +171,9 @@ func Classify(text string) (Verdict, string) {
 	// worth checking; adverts with an address are caught by promoRules above
 	if strings.IndexByte(t, '@') >= 0 {
 		t = emailRe.ReplaceAllString(t, " ")
+		low = lowerFold(t)
 	}
-	if ru, ok, _ := firstMatch(suspectRules, t, lowerFold(t)); ok {
+	if ru, ok, _ := firstMatch(suspectRules, suspectIndex, t, low); ok {
 		return Suspect, ru.reason
 	}
 	return Keep, ""
@@ -174,16 +183,73 @@ func Classify(text string) (Verdict, string) {
 // treats it: the long s and the Kelvin sign fold to ASCII s and k.
 var foldExtra = strings.NewReplacer("ſ", "s", "\u212a", "k")
 
-func lowerFold(t string) string { return foldExtra.Replace(strings.ToLower(t)) }
+func lowerFold(t string) string {
+	if isASCII(t) {
+		return strings.ToLower(t)
+	}
+	return foldExtra.Replace(strings.ToLower(t))
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// litIndex finds the rules worth trying in one pass over a cue: bit i of an
+// entry is set when a literal of rule i starts with that pair of bytes. Pairs
+// share entries, so it can name too many rules but never too few.
+type litIndex [1024]uint64
+
+func pairSlot(a, b byte) int { return (int(a)*33 ^ int(b)) & 1023 }
+
+func indexLits(rules []rule) *litIndex {
+	if len(rules) > 64 {
+		panic("litIndex holds 64 rules")
+	}
+	var x litIndex
+	for i, ru := range rules {
+		for _, l := range ru.lits {
+			if len(l) == 1 { // any byte may follow
+				for b := 0; b < 256; b++ {
+					x[pairSlot(l[0], byte(b))] |= 1 << i
+				}
+				continue
+			}
+			x[pairSlot(l[0], l[1])] |= 1 << i
+		}
+	}
+	return &x
+}
+
+func (x *litIndex) candidates(low string) (set uint64) {
+	for i := 0; i+1 < len(low); i++ {
+		set |= x[pairSlot(low[i], low[i+1])]
+	}
+	if n := len(low); n > 0 {
+		set |= x[pairSlot(low[n-1], 0)]
+	}
+	return set
+}
+
+var promoIndex, suspectIndex = indexLits(promoRules), indexLits(suspectRules)
 
 // usePrefilter can be switched off by tests to compare against plain matching.
 var usePrefilter = true
 
 // firstMatch returns the first rule that fires. weak is the reason of the
 // first rule whose phrase matched but whose need (a link) did not.
-func firstMatch(rules []rule, t, low string) (hit rule, ok bool, weak string) {
-	for _, ru := range rules {
-		if usePrefilter && !containsAny(low, ru.lits) {
+func firstMatch(rules []rule, x *litIndex, t, low string) (hit rule, ok bool, weak string) {
+	set := x.candidates(low)
+	if usePrefilter && set == 0 {
+		return rule{}, false, ""
+	}
+	for i := range rules {
+		ru := &rules[i]
+		if usePrefilter && (set&(1<<i) == 0 || !containsAny(low, ru.lits)) {
 			continue
 		}
 		if !ru.re.MatchString(t) {
@@ -198,7 +264,7 @@ func firstMatch(rules []rule, t, low string) (hit rule, ok bool, weak string) {
 			}
 			continue
 		}
-		return ru, true, weak
+		return *ru, true, weak
 	}
 	return rule{}, false, weak
 }

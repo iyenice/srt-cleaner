@@ -41,3 +41,19 @@ func TestCleanMessage(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// Stop pressed while the folders were still being listed.
+func TestStoppedWhileListing(t *testing.T) {
+	for _, total := range []int{0, 37} {
+		m := scanMessage(scanResult{Total: total, Stopped: true})
+		if !strings.Contains(m, "STOPPED before any file") || strings.Contains(m, "nothing to remove") || strings.Contains(m, "37") {
+			t.Errorf("got %q", m)
+		}
+		if n := stoppedScanNote(0, total); strings.Contains(n, "37") {
+			t.Errorf("got %q", n)
+		}
+	}
+	if m := scanMessage(scanResult{Scanned: 3, Total: 9, Stopped: true}); !strings.Contains(m, "nothing to remove so far") {
+		t.Errorf("got %q", m)
+	}
+}

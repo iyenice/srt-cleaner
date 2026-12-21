@@ -21,6 +21,11 @@ type scanResult struct {
 
 func scanMessage(r scanResult) string {
 	var b strings.Builder
+	if r.Stopped && r.Scanned == 0 {
+		// also when Stop came while the folders were still being listed: then
+		// the number of files is not known
+		return "Scan STOPPED before any file was checked. Press Scan to start again."
+	}
 	if r.Stopped {
 		fmt.Fprintf(&b, "Scan STOPPED after %d of %d files (the rest were not scanned): ", r.Scanned, r.Total)
 	} else {
@@ -28,7 +33,11 @@ func scanMessage(r scanResult) string {
 	}
 	var parts []string
 	if r.Promo+r.Check == 0 {
-		parts = append(parts, "nothing to remove")
+		if r.Stopped {
+			parts = append(parts, "nothing to remove so far")
+		} else {
+			parts = append(parts, "nothing to remove")
+		}
 	} else {
 		parts = append(parts, fmt.Sprintf("%d promo cue(s) in %d file(s) ticked", r.Promo, r.PromoFiles))
 		if r.Check > 0 {
@@ -79,6 +88,14 @@ func cleanMessage(r cleanResult) string {
 	}
 	b.WriteString(".")
 	return b.String()
+}
+
+// stoppedScanNote is the bold line above the preview after a stopped scan.
+func stoppedScanNote(scanned, total int) string {
+	if scanned == 0 {
+		return "Scan stopped before any file was checked"
+	}
+	return fmt.Sprintf("Scan stopped after %d of %d files", scanned, total)
 }
 
 // shortNote trims a skip reason for the status line.

@@ -683,7 +683,9 @@ func (a *app) updateSummary() {
 		}
 		a.summary.SetText(done)
 	}
-	if a.stopNote != "" {
+	if a.stopNote != "" && len(a.model.hits) == 0 {
+		a.summary.SetText(a.stopNote)
+	} else if a.stopNote != "" {
 		a.summary.SetText(a.stopNote + "  ·  " + a.summary.Text())
 	}
 	if ticked > 0 {
@@ -874,15 +876,9 @@ func (a *app) scan() {
 		})
 		var reports []*FileReport
 		var hits []*Hit
-		stopped := false
 		last := time.Now()
-		for i, f := range files {
-			if a.cancel.Load() {
-				lw.Printf("  STOPPED by user after %d of %d files\n", i, len(files))
-				stopped = true
-				break
-			}
-			fr := ScanFile(f)
+		n := scanFiles(files, scanWorkers(), ScanFile, a.cancel.Load, func(i int, fr *FileReport) {
+			f := files[i]
 			reports = append(reports, fr)
 			hits = append(hits, fr.Hits...)
 			rel := relName(roots, f)
@@ -907,6 +903,11 @@ func (a *app) scan() {
 					a.setStatus(fmt.Sprintf("Scanning %d / %d   %s", n, len(files), name))
 				})
 			}
+		})
+		// Stop while the folders were still being listed also counts
+		stopped := n < len(files) || (n == 0 && a.cancel.Load())
+		if stopped {
+			lw.Printf("  STOPPED by user after %d files\n", n)
 		}
 		var promo, check, skipped int
 		var skipNotes []string
@@ -950,7 +951,7 @@ func (a *app) scan() {
 			a.model.hits = hits
 			a.model.PublishRowsReset()
 			if stopped {
-				a.stopNote = fmt.Sprintf("Scan stopped after %d of %d files", len(reports), len(files))
+				a.stopNote = stoppedScanNote(len(reports), len(files))
 			}
 			a.setBusy(false)
 			a.updateSummary()

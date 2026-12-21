@@ -40,6 +40,15 @@ var customRules atomic.Pointer[UserRules]
 // normPhrase puts cue text and rule phrases in the same shape for matching.
 func normPhrase(s string) string { return strings.ToLower(plainText(s)) }
 
+// foldCase makes upper and lower case equal, also for the Turkish pairs İ/i
+// and I/ı ("ALTYAZI" matches "altyazı").
+func foldCase(s string) string {
+	if isASCII(s) {
+		return strings.ToLower(s)
+	}
+	return strings.ToLower(turkishI.Replace(s))
+}
+
 func rulesPath() string { return filepath.Join(dataDir(), rulesFileName) }
 
 func parseUserRules(s string) *UserRules {
@@ -55,7 +64,7 @@ func parseUserRules(s string) *UserRules {
 			continue
 		}
 		kind = strings.ToLower(strings.TrimSpace(kind))
-		phrase = normPhrase(phrase)
+		phrase = foldCase(normPhrase(phrase))
 		if len([]rune(phrase)) < minPhraseLen || seen[kind+"\x00"+phrase] {
 			continue
 		}
@@ -84,7 +93,7 @@ func (ur *UserRules) match(plain string) (Verdict, string, bool) {
 	if ur == nil || (len(ur.Remove) == 0 && len(ur.Keep) == 0) {
 		return Keep, "", false
 	}
-	low := strings.ToLower(plain)
+	low := foldCase(plain)
 	for _, p := range ur.Keep {
 		if strings.Contains(low, p) {
 			return Keep, "", true
@@ -165,15 +174,17 @@ func applyUserRules(ur *UserRules, reports []*FileReport) (hits []*Hit, changed 
 						changed++
 						continue // no longer flagged
 					}
-					if h.Verdict != Promo || !h.Remove || h.Reason != why {
+					v, why = safeVerdict(v, why, h.Cue, fr.Cues)
+					if h.rule != why { // else: judged by this rule before, your tick or untick stands
 						changed++
+						h.Verdict, h.Reason, h.rule, h.Remove = v, why, why, v == Promo
 					}
-					h.Verdict, h.Reason, h.Remove = Promo, why, true
 				}
 			}
 			kept = append(kept, h)
 		}
 		fr.Hits = kept
+		guardRunawayRules(fr)
 		hits = append(hits, kept...)
 	}
 	return hits, changed
