@@ -121,8 +121,8 @@ func clock(d time.Duration) string {
 
 // listMessage is shown while folders are listed. The running clock shows that
 // the app is alive even when one folder of a slow share takes long.
-func listMessage(roots []string, folders, files int, current string, d time.Duration) string {
-	return fmt.Sprintf("Looking for subtitles: %d found in %d folders · %s · %s", files, folders, clock(d), relName(roots, current))
+func listMessage(folders, files int, current string, d time.Duration) string {
+	return fmt.Sprintf("Looking for subtitles: %d found in %d folders · %s · %s", files, folders, clock(d), current)
 }
 
 // workMessage is shown while files are scanned or cleaned.

@@ -938,7 +938,7 @@ func (a *app) scan() {
 			return
 		}
 		folders, found, cur := list.get()
-		a.setStatus(listMessage(roots, folders, found, cur, time.Since(start)))
+		a.setStatus(listMessage(folders, found, cur, time.Since(start)))
 	})
 
 	go func() {
@@ -984,7 +984,7 @@ func (a *app) scan() {
 		var reports []*FileReport
 		var hits []*Hit
 		scan := func(p string) *FileReport {
-			current.Store(relName(roots, p))
+			current.Store(p)
 			fr := ScanFile(p)
 			scanned.Add(1)
 			return fr
@@ -1138,7 +1138,7 @@ func (a *app) clean() {
 				lw.Printf("== %s\n", r)
 			}
 			rel := relName(roots, fr.Path)
-			current.Store(rel) // the file being saved now
+			current.Store(fr.Path) // the file being saved now
 			n, err := CleanFile(fr, o)
 			handledN.Add(1)
 			if err != nil {
@@ -1313,8 +1313,10 @@ func (a *app) browseNetwork(server string) {
 				} else {
 					hintLbl.SetText(fmt.Sprintf("%d folder(s). Select and press Add, double-click to go inside, or add this whole folder.", len(names)))
 				}
+				// nothing is selected until you choose: a preselected first item
+				// was easily added by mistake. The keyboard starts at the top.
 				if len(names) > 0 {
-					lb.SendMessage(win.LB_SETSEL, 1, 0) // select the first item
+					lb.SendMessage(win.LB_SETCARETINDEX, 0, 0)
 				}
 				lb.SetFocus()
 			})
@@ -1351,7 +1353,11 @@ func (a *app) browseNetwork(server string) {
 				n++
 			}
 		}
-		a.setStatus(fmt.Sprintf("Added %d network folder(s).", n))
+		if n == 1 {
+			a.setStatus("Added " + a.s.Roots[len(a.s.Roots)-1])
+		} else {
+			a.setStatus(fmt.Sprintf("Added %d network folder(s).", n))
+		}
 		dlg.Accept()
 	}
 	err := Dialog{
@@ -1389,7 +1395,20 @@ func (a *app) browseNetwork(server string) {
 					Label{AssignTo: &locLbl, Text: "(not connected)", EllipsisMode: EllipsisPath},
 				},
 			},
-			ListBox{AssignTo: &lb, MultiSelection: true, Model: dm, OnItemActivated: a.guard(func() {
+			ListBox{AssignTo: &lb, MultiSelection: true, Model: dm, OnSelectedIndexesChanged: a.guard(func() {
+				if loading || cur == "" || lb == nil || hintLbl == nil {
+					return
+				}
+				var paths []string
+				for _, i := range lb.SelectedIndexes() {
+					if i >= 0 && i < len(items) {
+						paths = append(paths, cur+`\`+items[i])
+					}
+				}
+				if len(paths) > 0 {
+					hintLbl.SetText("Will add: " + strings.Join(paths, "   "))
+				}
+			}), OnItemActivated: a.guard(func() {
 				i := caretIndex(lb)
 				if i >= 0 && i < len(items) {
 					load(cur + `\` + items[i])

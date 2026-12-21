@@ -52,10 +52,10 @@ func TestCollectMatchesPlainWalk(t *testing.T) {
 }
 
 func TestListingMessage(t *testing.T) {
-	if got := listMessage([]string{"/nas"}, 1240, 312, "/nas/Movies/X", 35*time.Second); got != "Looking for subtitles: 312 found in 1240 folders · 0:35 · Movies/X" {
+	if got := listMessage(1240, 312, "/nas/Movies/X", 35*time.Second); got != "Looking for subtitles: 312 found in 1240 folders · 0:35 · /nas/Movies/X" {
 		t.Errorf("got %q", got)
 	}
-	if got := listMessage([]string{"/nas"}, 0, 0, "/nas", 61*time.Second); got != "Looking for subtitles: 0 found in 0 folders · 1:01 · /nas" {
+	if got := listMessage(0, 0, "/nas", 61*time.Second); got != "Looking for subtitles: 0 found in 0 folders · 1:01 · /nas" {
 		t.Errorf("got %q", got)
 	}
 }

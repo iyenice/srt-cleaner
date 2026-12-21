@@ -1,10 +1,15 @@
 # Changelog
 
+## 1.0.3 (2026-12-22)
+
+- Network / NAS: the first share or folder is no longer selected for you, so "Add selected" cannot add the wrong one. The window shows the full path that will be added.
+- The status line shows the full path of the folder or file being read, not only the part below the folder you added.
+
 ## 1.0.2 (2026-12-21)
 
 - Progress from the first second: while folders are being listed the bar moves and the status line shows the folders and subtitles found so far, a running clock and the current folder. Scanning and cleaning show the count, percentage and clock. Before, a large share showed only "Listing subtitle files …" until the listing was finished.
 - Listing a large share is faster: eight folders are read at the same time. Stop takes effect at once, also when the share is slow to answer.
-- New option "Skip unchanged files" (on by default): files where a scan found nothing are remembered with their size and date in `checked.tsv` next to the exe, and are not read again until either changes. Files with something to remove or check are always listed again. A change to your rules or a new app version checks everything again.
+- New option "Skip unchanged files" (on by default): files where a scan found nothing are remembered with their size and date in `checked.tsv` next to the exe, and are not read again until either changes. Files with something to remove or check are always listed again. A change to your rules or an update to the detection checks everything again.
 - The window no longer grows when the headline above the preview is long.
 
 ## 1.0.1 (2026-12-21)

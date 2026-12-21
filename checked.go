@@ -26,11 +26,15 @@ type checkedFiles struct {
 	seen  map[string]stamp
 }
 
-// judgeID changes with the app version and with rules.txt: then every file is
+// judgeVersion is the app version that last changed how cues are judged. Raise
+// it with every change to the detection, so all files are checked again.
+const judgeVersion = "1.0.2"
+
+// judgeID changes with judgeVersion and with rules.txt: then every file is
 // checked again.
 func judgeID(ur *UserRules) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\n", appVersion)
+	fmt.Fprintf(h, "%s\n", judgeVersion)
 	if ur != nil {
 		fmt.Fprintf(h, "%q\n%q\n", ur.Remove, ur.Keep)
 	}
