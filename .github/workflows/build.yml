@@ -9,6 +9,18 @@ permissions:
   contents: read
 
 jobs:
+  # The app runs on Windows, so its tests have to as well: file locks,
+  # read-only files, folder permissions, long paths, links.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+      - name: Test on Windows
+        shell: bash
+        run: SRTCLEAN_WINQA="$RUNNER_TEMP\\winqa" go test -count=1 -v .
   test:
     runs-on: ubuntu-latest
     steps:

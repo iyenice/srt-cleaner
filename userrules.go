@@ -32,6 +32,8 @@ const (
 type UserRules struct {
 	Remove []string // normalised phrases
 	Keep   []string
+	// Ignored: lines of rules.txt that are no usable rule, with the reason
+	Ignored []string
 }
 
 // customRules is what Classify consults. nil means no custom rules.
@@ -61,11 +63,20 @@ func parseUserRules(s string) *UserRules {
 		}
 		kind, phrase, ok := strings.Cut(line, ":")
 		if !ok {
+			ur.Ignored = append(ur.Ignored, line+"  (no \"keep:\" or \"remove:\")")
 			continue
 		}
 		kind = strings.ToLower(strings.TrimSpace(kind))
 		phrase = foldCase(normPhrase(phrase))
-		if len([]rune(phrase)) < minPhraseLen || seen[kind+"\x00"+phrase] {
+		if kind != ruleKindRemove && kind != ruleKindKeep {
+			ur.Ignored = append(ur.Ignored, line+"  (no \"keep:\" or \"remove:\")")
+			continue
+		}
+		if len([]rune(phrase)) < minPhraseLen {
+			ur.Ignored = append(ur.Ignored, fmt.Sprintf("%s  (shorter than %d characters)", line, minPhraseLen))
+			continue
+		}
+		if seen[kind+"\x00"+phrase] {
 			continue
 		}
 		seen[kind+"\x00"+phrase] = true
@@ -79,13 +90,28 @@ func parseUserRules(s string) *UserRules {
 	return ur
 }
 
-// loadUserRules reads rules.txt; a missing file is simply no rules.
-func loadUserRules() *UserRules {
-	b, err := os.ReadFile(rulesPath())
+// readUserRules reads rules.txt; a missing file is simply no rules. A file
+// that is there but cannot be read is an error: scanning without your "keep"
+// rules would tick lines you protect.
+func readUserRules() (*UserRules, error) {
+	s, err := readRulesText()
 	if err != nil {
-		return &UserRules{}
+		return nil, err
 	}
-	return parseUserRules(string(b))
+	return parseUserRules(s), nil
+}
+
+// readRulesText returns rules.txt as text. Notepad may have saved it as UTF-16.
+func readRulesText() (string, error) {
+	b, err := os.ReadFile(rulesPath())
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	s, _, _ := decode(b)
+	return s, nil
 }
 
 // match reports what the custom rules say about already-plain cue text.
@@ -120,27 +146,25 @@ func addUserRule(kind, phrase string) (*UserRules, error) {
 	if len([]rune(phrase)) < minPhraseLen {
 		return nil, fmt.Errorf("the text is too short: use at least %d characters, so the rule cannot match ordinary dialogue", minPhraseLen)
 	}
-	p := rulesPath()
-	prev, err := os.ReadFile(p)
-	if err != nil && !os.IsNotExist(err) {
+	out, err := readRulesText()
+	if err != nil {
 		return nil, err
 	}
-	out := string(prev)
+	if kind == ruleKindRemove {
+		folded := foldCase(phrase)
+		for _, k := range parseUserRules(out).Keep {
+			if strings.Contains(folded, k) {
+				return nil, fmt.Errorf("your rule \"keep: %s\" protects this text and wins over \"remove\". Delete that line first (Open my rules)", k)
+			}
+		}
+	}
 	if out == "" {
 		out = rulesFileHeader
 	} else if !strings.HasSuffix(out, "\n") {
 		out += "\n"
 	}
 	out += kind + ": " + phrase + "\n"
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return nil, err
-	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, []byte(out), 0o644); err != nil {
-		return nil, err
-	}
-	if err := os.Rename(tmp, p); err != nil {
-		os.Remove(tmp)
+	if err := writeAtomic(rulesPath(), []byte(out)); err != nil {
 		return nil, err
 	}
 	return parseUserRules(out), nil

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -139,6 +140,9 @@ func TestReview_BackupFollowsDanglingSymlink(t *testing.T) {
 
 // R8: original file mode is not kept (tmp is created 0644 & umask).
 func TestReview_ModeNotPreserved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no Unix mode bits on Windows")
+	}
 	p, fr := scanned(t, "h.srt", promoSRT)
 	os.Chmod(p, 0o660)
 	st, _ := os.Stat(p)

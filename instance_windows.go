@@ -7,11 +7,12 @@ import (
 	"unsafe"
 
 	"github.com/lxn/win"
+	"golang.org/x/sys/windows"
 )
 
 const windowTitle = "SRT Cleaner v" + appVersion
 
-var procCreateMutex = syscall.NewLazyDLL("kernel32.dll").NewProc("CreateMutexW")
+var procCreateMutex = windows.NewLazySystemDLL("kernel32.dll").NewProc("CreateMutexW")
 
 // alreadyRunning reports whether another SRT Cleaner is open, and if so
 // brings its window to the front. Two copies would overwrite each other's

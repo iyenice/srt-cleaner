@@ -74,6 +74,7 @@ func indexLineRegex(l string) bool { return digitsOnly.MatchString(strings.TrimP
 
 var (
 	errNoCues     = errors.New("no subtitle cues recognised")
+	errOldMac     = errors.New("old Mac line endings (CR only) are not supported; open and save it in a text editor first")
 	errBinary     = errors.New("contains binary data (not a text subtitle)")
 	microDVDLine  = regexp.MustCompile(`^\{(\d+)\}\{(\d*)\}`)
 	assDialogue   = regexp.MustCompile(`(?i)^\s*dialogue\s*:`)
@@ -154,6 +155,11 @@ func decode16(b []byte, be bool) string {
 // Parse reads any supported subtitle format.
 func Parse(name string, b []byte) (*Doc, error) {
 	s, enc, bom := decode(b)
+	// only here, not in parseText: what is left after removing every cue may
+	// be a lone CR, and that is fine
+	if strings.Contains(s, "\r") && !strings.Contains(s, "\n") {
+		return nil, errOldMac
+	}
 	return parseText(name, s, enc, bom)
 }
 
@@ -481,9 +487,14 @@ func (d *Doc) build(drop map[int]bool, renumber bool) []byte {
 			// between two kept parts: of the original gaps around the removed
 			// parts (if any), keep the one with the most line breaks, so cues
 			// are never glued together and no blank line appears from nowhere
+			prev := d.parts[last]
+			// after a stray CR the gap that followed it stays: another one
+			// could start with LF and turn the two into one line ending
+			strayCR := strings.HasSuffix(src[prev.start:prev.end], "\r")
 			gap := ""
 			for k := last + 1; k <= i; k++ {
-				if g := src[d.parts[k-1].end:d.parts[k].start]; strings.Count(g, "\n") > strings.Count(gap, "\n") || gap == "" {
+				g := src[d.parts[k-1].end:d.parts[k].start]
+				if gap == "" || !strayCR && strings.Count(g, "\n") > strings.Count(gap, "\n") {
 					gap = g
 				}
 			}

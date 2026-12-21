@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.1 (2026-12-22)
+
+From an independent audit of the whole app.
+
+Dialogue that was removed and is now kept
+- Lines that only mention an advert word: "I sent a telegram across the Channel.", "This is the official crime scene site: stay back.", "Subs by Norway, sir.", "Encoded: attack at dawn.", "Is it on RARBG?" (since 0.3 or 0.4), and everyday words after the credit labels added in 1.1.0.
+- A cue that holds an advert and a line of dialogue is now a check row; before, the whole cue was removed.
+- Credits need a proper name. Names in scripts without capitals (Arabic, Hebrew, Chinese) and nicknames after foreign labels are check rows.
+
+Your own rules
+- `rules.txt` saved as UTF-16 ("Unicode" in Notepad) is read; before, all rules were silently ignored.
+- If `rules.txt` cannot be read, the scan does not start. Lines that are no usable rule are named in the Log tab.
+- A "remove" rule for text that one of your "keep" rules protects is refused with an explanation, instead of doing nothing.
+- A menu opened from the keyboard uses the selected row, not the row of an earlier right-click.
+
+Other
+- Files with old Mac line endings (CR only) are reported as skipped, not counted as clean.
+- Settings and rules are flushed to disk before they replace the old file.
+- Windows system libraries are only loaded from the system folder.
+- GitHub also runs the tests on Windows. New tests for gaps found by breaking the code on purpose.
+
 ## 1.1.0 (2026-12-22)
 
 Detection

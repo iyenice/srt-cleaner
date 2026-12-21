@@ -128,6 +128,15 @@ func safeVerdict(v Verdict, why string, c Cue, cues int) (Verdict, string) {
 	if timingInText.MatchString(c.Text) {
 		return Suspect, why + " (also holds a timing line: may contain another cue)"
 	}
+	// in a file written in capitals every word looks like a name
+	if t := plainText(c.Text); nameReasons[why] && len(strings.Fields(t)) > 3 && t == strings.ToUpper(t) {
+		return Suspect, why + " (all in capitals: may be dialogue)"
+	}
+	// your own rules and the help cards of streaming services ("If you are
+	// struggling. More information at …") are meant for the whole cue
+	if !strings.HasPrefix(why, userRulePrefix) && why != moreInfoReason && why != infoCardReason && holdsDialogue(c.Text) {
+		return Suspect, why + " (also holds a line that looks like dialogue)"
+	}
 	// every block after a blank line must be promo on its own
 	for _, x := range c.extra {
 		if v2, _ := Classify(x); v2 != Promo {
@@ -136,6 +145,48 @@ func safeVerdict(v Verdict, why string, c Cue, cues int) (Verdict, string) {
 	}
 	return v, why
 }
+
+// holdsDialogue: a cue of several lines where one line is no advert by itself
+// and reads like speech: it starts with a dash, ends like a sentence, or
+// follows a complete credit. Lines of an advert ("to remove all ads from …")
+// do not.
+func holdsDialogue(text string) bool {
+	var lines []string
+	for _, l := range strings.FieldsFunc(lineBreaks.Replace(text), func(r rune) bool { return r == '\n' }) {
+		if plainText(l) != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) < 2 {
+		return false
+	}
+	afterCredit := false // the line before is a credit with its name
+	nameNext := false    // the line before ends with "by" or ":"
+	for _, l := range lines {
+		wasNameNext := nameNext
+		nameNext = false
+		v, why := Classify(l)
+		if v == Keep {
+			p := plainText(l)
+			if dialogueDash.MatchString(p) || !wasNameNext && (afterCredit && !strings.Contains(p, "@") || sentenceEnd.MatchString(p)) {
+				return true
+			}
+		}
+		if namesNobody.MatchString(plainText(l)) || strings.Contains(l, "@") {
+			afterCredit, nameNext = false, namesNobody.MatchString(plainText(l))
+			continue
+		}
+		afterCredit = v == Promo && (why == creditLabel || why == foreignCreditReason || why == weakCreditReason || why == "credit line")
+	}
+	return false
+}
+
+var (
+	lineBreaks   = strings.NewReplacer(`\N`, "\n", `\n`, "\n", "|", "\n", "\r", "\n")
+	dialogueDash = regexp.MustCompile(`^[-–—]\s*[\p{L}¿¡]`)
+	namesNobody  = regexp.MustCompile(`(?i)(\bby|[:：])$`)
+	sentenceEnd  = regexp.MustCompile(`[.?!…]["'”»]?$`)
+)
 
 // guardRunawayRules: one of your own "remove" rules that hits many lines of a
 // single file is probably too broad (a common word). Those rows are shown but
@@ -213,7 +264,7 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 	out := d.Build(drop)
 	// read the result back before it replaces anything: it must hold exactly
 	// the cues that were not ticked, with the same timing and text
-	if err := verifyRebuild(d, drop, out, fr.Path); err != nil {
+	if err := verify(d, drop, out, fr.Path); err != nil {
 		return 0, fmt.Errorf("%w: %v", errUnsafe, err)
 	}
 
@@ -287,6 +338,10 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 	return len(drop), nil
 }
 
+// verify is verifyRebuild; a variable so a test can prove that a save really
+// depends on it.
+var verify = verifyRebuild
+
 // verifyRebuild parses the rebuilt file and checks that it holds exactly the
 // kept cues of d, in order, with unchanged timing and text.
 func verifyRebuild(d *Doc, drop map[int]bool, out []byte, name string) error {
@@ -346,6 +401,24 @@ func writeBackup(bak string, b []byte) error {
 		return fmt.Errorf("backup failed, file not changed: %v", err)
 	}
 	return nil
+}
+
+// writeAtomic replaces p (settings, your rules) so that a crash or power cut
+// leaves either the old or the new content, never an empty file.
+func writeAtomic(p string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	os.Remove(tmp) // our own leftover: these files can always be written again
+	err := writeSynced(tmp, b, 0o644)
+	if err == nil {
+		err = os.Rename(tmp, p)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
 
 // writeSynced creates p (it must not exist yet) and flushes it to disk before
@@ -421,6 +494,9 @@ func hook(stage string) error {
 	}
 	return testHook(stage)
 }
+
+// nameReasons: reasons that rest on recognising a name by its capital letters.
+var nameReasons = map[string]bool{creditLabel: true, weakCreditReason: true, foreignCreditReason: true}
 
 // positional: reasons that only count as promo near the start or end of a file.
 var positional = map[string]bool{creditLabel: true, moreInfoReason: true, weakCreditReason: true, promoCodeReason: true, foreignCreditReason: true}

@@ -9,13 +9,15 @@ import (
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 var (
-	netapi32          = syscall.NewLazyDLL("netapi32.dll")
+	netapi32          = windows.NewLazySystemDLL("netapi32.dll")
 	procNetShareEnum  = netapi32.NewProc("NetShareEnum")
 	procNetApiBufFree = netapi32.NewProc("NetApiBufferFree")
-	mpr               = syscall.NewLazyDLL("mpr.dll")
+	mpr               = windows.NewLazySystemDLL("mpr.dll")
 	procWNetAddConn3  = mpr.NewProc("WNetAddConnection3W")
 )
 

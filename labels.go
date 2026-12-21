@@ -72,16 +72,13 @@ func creditLits(phrases []string) []string {
 }
 
 // foreignTail: brackets, dashes and quotes may follow the name, a full stop,
-// exclamation or question mark may not.
-const foreignTail = `[\s)\]"'»”*~♪♫-]*$`
+// exclamation or question mark may not. Dots of a trailing "…" and the full
+// stop of a date ("01/2004.") are fine.
+const foreignTail = `(\.{2,}|…|\d\.)?[\s)\]"'»”*~♪♫=_#-]*$`
 
 func foreignCreditRules() []rule {
-	// a name starts with a capital letter, a digit or @ (or is in a script
-	// without capitals), or is a single word such as a nickname
-	const properName = `(?-i:\p{Ll}*[\p{Lu}\p{Lo}\d@])[^.!?:：]{0,39}`
-	const name = `(` + properName + `|[^\s.!?:：]{2,40})`
 	labels := creditAlt(creditLabels)
-	label := labels + `(\s*(&|/|,|\+|and|et|e|y|i|und|en|och|og|ve|и)\s*` + labels + `)?\s*[:：]\s*` + name
+	label := labels + `(\s*(&|/|,|\+|and|et|e|y|i|und|en|och|og|ve|и)\s*` + labels + `)?\s*[:：]\s*` + properName
 	return []rule{
 		// one label or several in a row ("Traduction : A  Synchro : B")
 		r(`^[\s\pP\pS]*`+label+`(\s`+label+`){0,3}`+foreignTail, foreignCreditReason, ":", "："),
@@ -89,8 +86,12 @@ func foreignCreditRules() []rule {
 	}
 }
 
-// foreignSuspectRule lists the same phrases with a name in small letters
-// ("traducido por argenteam"): that can also be dialogue, so it is only shown.
-func foreignSuspectRule() rule {
-	return r(`^[\s\pP\pS]*`+creditAlt(creditByPhrases)+`\s*[:：]?\s+[^\s.!?:：]{2,40}`+foreignTail, "possible credit", creditLits(creditByPhrases)...)
+// foreignSuspectRules list the same phrases with something that may not be a
+// name: small letters, or a script without capitals (Arabic, Hebrew, Chinese …),
+// where a name and an ordinary sentence look alike. Only shown.
+func foreignSuspectRules() []rule {
+	return []rule{
+		r(`^[\s\pP\pS]*`+creditAlt(creditByPhrases)+`\s*[:：]?\s+[^\s.!?:：]{2,40}`+foreignTail, "possible credit", creditLits(creditByPhrases)...),
+		r(`^[\s\pP\pS]*`+creditAlt(creditLabels)+`(\s+[^\s:：]+){0,3}\s*[:：]\s*[^.!?:：]{1,40}`+foreignTail, "possible credit", ":", "："),
+	}
 }

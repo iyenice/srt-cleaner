@@ -19,7 +19,12 @@ func main() {
 		fmt.Println("usage: srtclean [-apply] [-copies] [-bak] folder-or-file ...")
 		os.Exit(2)
 	}
-	customRules.Store(loadUserRules())
+	ur, err := readUserRules()
+	if err != nil {
+		fmt.Println("cannot read your rules:", err)
+		os.Exit(1)
+	}
+	customRules.Store(ur)
 	files, hidden, errs := Collect(roots, true, nil)
 	for _, h := range hidden {
 		fmt.Println("  HIDDEN ", h)

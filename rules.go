@@ -17,6 +17,7 @@ const (
 
 const (
 	moreInfoReason   = "\"more information\" link"
+	infoCardReason   = "info-card link"
 	creditLabel      = "credit label"
 	weakCreditReason = "translator/encoder credit"
 	promoCodeReason  = "promo code"
@@ -52,44 +53,70 @@ var (
 	creditVeto = regexp.MustCompile(`(?i)\bby\s*:?\s*(the|a|an|my|your|his|her|our|their|its|this|that|these|those|whom|who|what|which|me|him|us|them|you|it|then|now|tomorrow|tonight|today|noon|midnight|morning|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday|way|god|hand|accident|mistake|far|myself|yourself|himself|herself|ourselves|themselves|one|two|three|ten|hundreds|thousands|car|train|plane|bus|boat|phone|email|mail|force|law|chance|default|design|heart|name)\b|\?\s*$|\b(is|are|was|were|will|would|can|could|should|must|has|have|had|isn't|aren't|wasn't|don't|didn't|won't|that's|it's|he's|she's|there's|who's|what's|i'm|you're|we're|they're)\b`)
 )
 
+// talk: somebody is speaking about the site or the telegram, so it is no advert.
+var talk = regexp.MustCompile(`(?i)\?\W*$|\b(i|i'm|me|my|he|she|his|her|we|was|were|did|does|said|says|sent|had|sir|is\s+it|it's|that's)\b`)
+
+// labelAnswer: "Subtitles: off", "Captions: English" name no person or group.
+var labelAnswer = regexp.MustCompile(`(?i):\s*(on|off|none|yes|not|now|here|there|please|english|spanish|french|german|dutch|italian|turkish|available|disabled|enabled|missing|ready|done|both|same|unknown)[\s\pP]*$`)
+
+// properName: one to five words that start with a capital letter, a digit or @
+// (or hold a capital, like aRGENTeaM), with small words such as "de" or "and"
+// between them. Everyday words after a label ("Subtitles: off") are no name.
+const (
+	nameWord   = `((?-i:\p{Lu})\.|(?-i:\p{Ll}*[\p{Lu}\d@])[^\s,.!?:：]*(\.[^\s,.!?:：]+)*)` // "K." or "Kaya"
+	nameSep    = `(\.?\s+|\s*[&/+-]\s*)`
+	nameJoin   = `((de|da|do|di|du|del|della|for|van|von|der|den|la|le|al|bin|and|et|und|en|och|og|e|y|i|ve|и)\s+)?`
+	properName = nameWord + `(` + nameSep + nameJoin + nameWord + `){0,4}`
+
+	workCreditVerb = `(english\s+)?(subs?|sync(ed|hronized|hronised)?|re-?sync(ed)?|retail\s+subs?|translations?|translated|transcripts?|transcribed|timing|timed|corrected|corrections|subedit(ed)?|ripped|encoded|re-?encoded|proofread)(\s*(\band\b|&|/|,|\+)\s*\w+)?`
+	// after "by" a nickname in small letters is common ("corrected by honeybunny")
+	workCredit = workCreditVerb + `\s+by\s*:?\s*(` + properName + `|[^\s,.!?:：]{3,40})`
+)
+
 // promoRules: a cue matching any of these is an injected advert or a credit
 // line. Weak phrases need a link (need) or a name (veto), so dialogue such as
 // "I downloaded from the server" or "Encoded by the Enigma machine" is kept.
 var promoRules = append([]rule{
 	// release-group / site injections
-	r(`\bdownloaded\s+from\b`, "\"downloaded from\" promo", "downloaded").needs(linkish),
-	r(`\bofficial\b.{0,30}\bsite\s*:`, "\"official … site\" promo", "official"),
+	r(`^\W*((sub(title)?s?|file|movie)\s+)?downloaded\s+from\b`, "\"downloaded from\" promo", "downloaded").needs(linkish),
+	r(`\bofficial\b.{0,30}\bsite\s*:`, "\"official … site\" promo", "official").needs(linkish),
 	r(`\byts\s*\.\s*(bz|gg|mx|lt|am|ag|rs|pm|do|lol|ltd)\b`, "YTS site", "yts"),
-	r(`\byts\s*movies\b|\byify\b`, "YIFY/YTS", "yts", "yify"),
-	r(`\brarbg\b`, "RARBG", "rarbg"),
+	r(`\byts\s*movies\b|\byify\b`, "YIFY/YTS", "yts", "yify").vetoes(talk),
+	r(`\brarbg\b`, "RARBG", "rarbg").vetoes(talk),
 	r(`\bopen-?subtitles\b|open\s+subtitles\s*\.\s*(org|com)|\bsubscene\b|\baddic7ed\b|\bpodnapisi\b|subtitles\s*\.\s*org|\bcenflix\b|\bmy-subs\b|getdirectlink|\bhdmovie8\b|\bexplosiveskull\b|\bpsarips\b|titlovi\s*\.\s*com|\bosdb\.link\b`, "subtitle/movie site",
 		"open", "subscene", "addic7ed", "podnapisi", "subtitles", "cenflix", "my-subs", "getdirectlink", "hdmovie8", "explosiveskull", "psarips", "titlovi", "osdb"),
-	r(`remove\s+all\s+ads|opt\s+out\s+of\s+all\s+ads|advertise\s+your\s+(product|brand|business)|support\s+us\s+and\s+become\s+(a\s+)?vip|become\s+a?\s*vip\s+member`, "advert", "ads", "advertise", "vip").needs(linkish),
+	r(`remove\s+all\s+ads|opt\s+out\s+of\s+all\s+ads|^\W*advertise\s+your\s+(product|brand|business)|support\s+us\s+and\s+become\s+(a\s+)?vip|become\s+a?\s*vip\s+member`, "advert", "ads", "advertise", "vip").needs(linkish),
 	r(`watch\s+(movies|films)\s+(and\s+tv\s+shows\s+)?online|free\s+online\s+movies|want\s+more\s+fun\s+like\b.*\bmovie|free\s+warez|best\s+(movie|subtitle)s?\s+site`, "advert", "watch", "online", "want", "warez", "best").needs(linkish),
 	r(`\b(use|enter)\s+promo\s*code\s+\S|promo\s*code\s*:\s*\S`, promoCodeReason, "promo").vetoes(spoken),
 	r(`\b1xbet\b|\bbet365\b|\bmelbet\b`, "betting advert", "1xbet", "bet365", "melbet"),
-	r(`\bt\.me/|\btelegram\b.{0,40}(@\w|t\.me/|https?://|\bwww\.|\bchannel\b|\bkanal)|\btelegram\s*:\s*@`, "telegram link", "t.me/", "telegram"),
+	r(`\bt\.me/|\btelegram\b.{0,40}(@\w|https?://|\bwww\.)|\btelegram\s*:\s*@`, "telegram link", "t.me/", "telegram"),
+	r(`\btelegram\s+(channel|group|kanal)|\bkanal\w*\s+(na\s+)?telegram`, "telegram channel", "telegram").vetoes(talk),
 	// streaming-service info cards ("More information at www.wannatalkaboutit.com"), in any language
-	r(`wannatalkaboutit\s*\.\s*com`, "info-card link", "wannatalkaboutit"),
+	r(`wannatalkaboutit\s*\.\s*com`, infoCardReason, "wannatalkaboutit"),
 	r(`(\bmore|\bm[áa]s|\bmais|\bplus\s+d['’]\s*|\bweitere|\bmehr|\bmaggiori|\bulteriori|\bmeer|\bmere?|\bwi[ęe]cej|\bv[íi]ce|\bdaha\s+fazla)\s*(info|bilgi)\S*\s.{0,40}(https?://|\bwww\.|\.(com|org|net)\b)`, moreInfoReason, "info", "bilgi"),
 	// credit lines (start of cue). Subtitle/caption credits count anywhere:
 	// broadcast captions put them mid-episode after the cold open.
-	r(`^\W*(english\s+)?(subtitles?\s+(translations?|production)|subtitles?|subs?|captions?|closed\s+captions?|captioning|sync(ed|hronized|hronised)?|re-?sync(ed)?|retail\s+subs?)(\s+(and|&|/)\s+\w+)?\s+by\b\s*:?`, "credit line", "by").vetoes(creditVeto),
-	// translator/encoder credits use everyday verbs, so only at the start or end of a file
-	r(`^\W*(english\s+)?(translations?|translated|transcripts?|transcribed|timing|timed|corrected|corrections|subedit(ed)?|ripped|encoded|re-?encoded|proofread)(\s+(and|&|/)\s+\w+)?\s+by\b\s*:?`, weakCreditReason, "by").vetoes(creditVeto),
-	r(`^\W*(english\s+)?(subtitles|subs|srt|captions|closed\s+captions?|captioning|sync(ed)?|re-?sync(ed)?|ripped|encoded|altyaz[ıi]|[çc]eviri|untertitel|sous-titres?|subt[íi]tulos|legendas|prijevod|prevod|napisy|t[łl]umaczenie|titulky|ondertiteling|undertekster|tekstning)\s*:\s*\S.{0,30}$`, creditLabel, ":"),
-	r(`captioned\s+by\s+(the\s+national|visual\s+data|vitac)|caption(s|ing)?\s+by\s+(vitac?|cci|ncsi)\b|caption(s|ing)?\s+(made\s+possible|provided|paid\s+for|sponsored)\s+by\b|media\s+access\s+group\s+at\s+wgbh|beta\s+version\s+softsub`, "captioning credit", "caption", "media", "softsub"),
+	r(`^\W*(english\s+)?(subtitles?\s+(translations?|production)|subtitles?|captions?|closed\s+captions?|captioning)(\s+(and|&|/)\s+\w+)?\s+by\b\s*:?`, "credit line", "by").vetoes(creditVeto),
+	// translator/encoder credits use everyday words ("subs by Norway, sir"), so
+	// only at the start or end of a file, and only with a name and nothing else
+	r(`^\W*`+workCredit+`([\s\-–—,.&|/]+`+workCredit+`){0,3}`+foreignTail, weakCreditReason, "by").vetoes(creditVeto),
+	r(`^\W*(english\s+)?(subtitles|subs|srt|captions|closed\s+captions?|captioning|sync(ed)?|re-?sync(ed)?|ripped|encoded)\s*:\s*`+properName+foreignTail, creditLabel, ":").vetoes(labelAnswer),
+	// one word in small letters is a nickname, unless it is an answer
+	r(`^\W*(english\s+)?(subtitles|subs|captions|closed\s+captions?)\s*:\s*[\p{L}\d_-]{3,40}`+foreignTail, creditLabel, ":").vetoes(labelAnswer),
+	r(`captioned\s+by\s+(the\s+national|visual\s+data|vitac)|caption(s|ing)?\s+by\s+(vitac?|cci|ncsi)\b|caption(s|ing)\s+(made\s+possible|provided|paid\s+for|sponsored)\s+by\b|media\s+access\s+group\s+at\s+wgbh|beta\s+version\s+softsub`, "captioning credit", "caption", "media", "softsub"),
 }, foreignCreditRules()...)
 
 // suspectRules: worth a look, never removed unless ticked in the preview.
-var suspectRules = []rule{
+var suspectRules = append([]rule{
 	r(`https?://|\bwww\.`, "contains a link", "http", "www."),
 	r(`\b[a-z0-9-]{2,}\.(com|net|org|io|info|club|site|online|live|vip|app|cc|ws|xyz|gov|tv|bz|gg|mx)\b`, "contains a domain",
 		".com", ".net", ".org", ".io", ".info", ".club", ".site", ".online", ".live", ".vip", ".app", ".cc", ".ws", ".xyz", ".gov", ".tv", ".bz", ".gg", ".mx"),
 	r(`^\W*(subtitles?|subs?|captions?)\b.{0,20}\bby\b`, "possible credit", "by"),
-	r(`^\W*(encoded|ripped|synced)\s+by\b`, "possible credit", "by"),
-	foreignSuspectRule(),
-}
+	r(`^\W*`+workCreditVerb+`\s+by\b`, "possible credit", "by").vetoes(creditVeto),
+	r(`^\W*(english\s+)?(subtitles|subs|captions|closed\s+captions?)\s*:\s*\S`, "possible credit", ":"),
+	r(`\byts\b|\byify\b|\brarbg\b`, "names a movie site", "yts", "yify", "rarbg"),
+	r(`\btelegram\s+(channel|group|kanal)`, "names a telegram channel", "telegram"),
+}, foreignSuspectRules()...)
 
 var (
 	tagRe   = regexp.MustCompile(`<[^>]*>|\{[^}]*\}`)

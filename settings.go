@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-const appVersion = "1.1.0"
+const appVersion = "1.1.1"
 
 // Settings are remembered between runs in settings.json next to the exe.
 type Settings struct {
@@ -94,23 +94,11 @@ func loadSettings() *Settings {
 // save writes settings.json through a temp file, so a crash or a second
 // writer never leaves a half-written file behind.
 func (s *Settings) save() error {
-	p := settingsPath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, p); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	return writeAtomic(settingsPath(), b)
 }
 
 func (s *Settings) rememberServer(name string) {

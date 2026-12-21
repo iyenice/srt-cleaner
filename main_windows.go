@@ -139,7 +139,6 @@ func main() {
 	if alreadyRunning() {
 		return
 	}
-	customRules.Store(loadUserRules())
 	a := &app{s: loadSettings(), model: &hitModel{}, ctxRow: -2}
 	a.model.onChange = a.updateSummary
 	if err := a.build(); err != nil {
@@ -310,6 +309,9 @@ func (a *app) build() error {
 												CheckBoxes:      true,
 												MultiSelection:  true,
 												OnItemActivated: a.guard(func() { a.showFileOf(a.table.CurrentIndex()) }),
+												// a right-click closed without a choice must not decide the row
+												// of a menu opened from the keyboard later
+												OnKeyDown: func(walk.Key) { a.ctxRow = -2 },
 												OnMouseDown: func(x, y int, button walk.MouseButton) {
 													if button == walk.RightButton {
 														a.ctxRow = a.table.IndexAt(x, y)
@@ -912,7 +914,12 @@ func (a *app) scan() {
 	}
 	a.captureOptions()
 	a.s.save()
-	customRules.Store(loadUserRules()) // pick up hand edits to rules.txt
+	ur, err := readUserRules() // pick up hand edits to rules.txt
+	if err != nil {
+		walk.MsgBox(a.mw, "SRT Cleaner", "Your rules could not be read, so nothing was scanned (lines you protect with \"keep\" could be ticked).\n\n"+err.Error(), walk.MsgBoxIconWarning)
+		return
+	}
+	customRules.Store(ur)
 	roots := append([]string{}, a.s.Roots...)
 	recursive, skipSeen := a.s.Recursive, a.s.SkipSeen
 	a.cancel.Store(false)
@@ -950,6 +957,9 @@ func (a *app) scan() {
 		lw := &logWriter{emit: tk.append}
 		lw.Printf("%s\n", header("PREVIEW (nothing changed yet)"))
 		stamps := map[string]stamp{}
+		for _, l := range ur.Ignored {
+			lw.Printf("  RULES  ignored line in rules.txt: %s\n", l)
+		}
 		files, hidden, errs := collect(roots, recursive, a.cancel.Load, list, stamps)
 		for _, e := range errs {
 			lw.Printf("  ERROR  %v\n", e)
@@ -1051,7 +1061,7 @@ func (a *app) scan() {
 			Scanned: len(reports), Total: len(files),
 			Promo: promo, PromoFiles: len(pfiles), Check: check,
 			Skipped: skipped, SkipNote: note,
-			Hidden: len(hidden), Problems: len(errs), Stopped: stopped, Unchanged: unchanged,
+			Hidden: len(hidden), Problems: len(errs) + len(ur.Ignored), Stopped: stopped, Unchanged: unchanged,
 		})
 		lw.Printf("\n%s\n", msg)
 		tk.stop()

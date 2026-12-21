@@ -64,7 +64,7 @@ func TestUserRulesInClassify(t *testing.T) {
 		t.Errorf("keep rule not applied: %+v", fr.Hits)
 	}
 	// both rules survive a reload from rules.txt, which stays hand-editable
-	got := loadUserRules()
+	got := mustRules(t)
 	if len(got.Remove) != 1 || got.Remove[0] != "acme subs team" || len(got.Keep) != 1 {
 		t.Errorf("reload: %+v", got)
 	}
@@ -97,4 +97,13 @@ func TestApplyUserRulesToPreview(t *testing.T) {
 	if _, changed := applyUserRules(parseUserRules("keep: example-help.org\n"), []*FileReport{fr}); changed != 0 || len(fr.Hits) != 1 {
 		t.Error("finished row was changed")
 	}
+}
+
+func mustRules(t *testing.T) *UserRules {
+	t.Helper()
+	ur, err := readUserRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ur
 }
