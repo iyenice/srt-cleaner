@@ -14,7 +14,7 @@ Timecodes are never touched. Only whole cues are removed, and `.srt` cue numbers
 ## Using it
 
 1. **Folders** — add a folder, single files, a network share (Network / NAS…), paste a path, or drag and drop.
-2. **Options** — include subfolders; overwrite the originals or write `name.clean.srt` copies; optionally keep a `.bak` backup.
+2. **Options** — include subfolders; overwrite the originals or write `name.clean.srt` copies; optionally keep a `.bak` backup. **Skip unchanged files** (on by default) does not read files again where the last scan found nothing, as long as their size and date are the same; untick it to check everything.
 3. **Scan & preview** — nothing is changed yet. Ticked rows are promo and will be removed. Yellow rows are "check" rows: they look suspicious (a link, a domain, a possible credit) but are only removed if you tick them. Double-click a row to show the file in Explorer.
 4. **Clean** — removes the ticked cues. Each row turns into "removed ✓" and the full report is on the Log tab.
 
@@ -34,7 +34,7 @@ keep: www.rickandmorty.com
 
 Upper and lower case are ignored, also for Turkish İ/i and I/ı. `keep` wins over `remove`, and both win over the built-in rules. The file is re-read at every scan.
 
-The app is portable: `settings.json`, `rules.txt`, `srtclean.log` and `srtclean-crash.log` are kept next to the exe. Nothing is installed and nothing is written elsewhere, unless the exe's folder is read-only (then `%APPDATA%\SRT Cleaner` is used).
+The app is portable: `settings.json`, `rules.txt`, `checked.tsv` (the list of unchanged files; safe to delete), `srtclean.log` and `srtclean-crash.log` are kept next to the exe. Nothing is installed and nothing is written elsewhere, unless the exe's folder is read-only (then `%APPDATA%\SRT Cleaner` is used).
 
 ### What is skipped
 

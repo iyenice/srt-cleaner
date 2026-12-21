@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 )
@@ -67,67 +65,6 @@ func isSubtitle(path string) bool {
 	}
 	// our own outputs (name.clean.srt), but not e.g. "Mr.Clean.Movie.srt"
 	return !strings.HasSuffix(low, ".clean"+filepath.Ext(low))
-}
-
-// Collect lists subtitle files under the given folders/files.
-// Hidden/system files and folders, and macOS "._name" leftovers, are not
-// scanned (Explorer doesn't show them either); they are returned in hidden.
-func Collect(roots []string, recursive bool, cancel func() bool) (files, hidden []string, errs []error) {
-	seen := map[string]bool{}
-	add := func(p string) {
-		k := strings.ToLower(filepath.Clean(p))
-		if !seen[k] {
-			seen[k] = true
-			files = append(files, p)
-		}
-	}
-	for _, root := range roots {
-		st, err := os.Stat(root)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %v", root, err))
-			continue
-		}
-		if !st.IsDir() {
-			if isSubtitle(root) {
-				add(root)
-			}
-			continue
-		}
-		filepath.WalkDir(root, func(p string, de fs.DirEntry, err error) error {
-			if cancel != nil && cancel() {
-				return filepath.SkipAll
-			}
-			if err != nil {
-				errs = append(errs, fmt.Errorf("%s: %v", p, err))
-				if de != nil && de.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if de.IsDir() {
-				if p != root && (!recursive || skipDir(de.Name()) || isHidden(de)) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if low := strings.ToLower(de.Name()); strings.HasSuffix(low, ".srtclean-old") || strings.HasSuffix(low, ".srtclean-tmp") {
-				errs = append(errs, fmt.Errorf("%s: left over from an interrupted save; check it, then delete it (an -old file may hold the original)", p))
-				return nil
-			}
-			if isSubtitle(p) {
-				// links are not followed: cleaning one would replace the link, not its target
-				if strings.HasPrefix(de.Name(), "._") || isHidden(de) || de.Type()&fs.ModeSymlink != 0 {
-					hidden = append(hidden, p)
-					return nil
-				}
-				add(p)
-			}
-			return nil
-		})
-	}
-	sort.Strings(files)
-	sort.Strings(hidden)
-	return files, hidden, errs
 }
 
 // ScanFile classifies every cue in one file.

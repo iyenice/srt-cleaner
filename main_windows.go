@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -36,6 +37,7 @@ type app struct {
 	pathLE        *walk.LineEdit
 	recursiveCB   *walk.CheckBox
 	backupCB      *walk.CheckBox
+	skipSeenCB    *walk.CheckBox
 	overwriteRB   *walk.RadioButton
 	copiesRB      *walk.RadioButton
 	scanPB        *walk.PushButton
@@ -265,6 +267,8 @@ func (a *app) build() error {
 												},
 											},
 											CheckBox{AssignTo: &a.backupCB, Text: "Keep a .bak backup", Checked: false},
+											CheckBox{AssignTo: &a.skipSeenCB, Text: "Skip unchanged files", Checked: a.s.SkipSeen, OnClicked: a.guard(a.invalidatePreview),
+												ToolTipText: "Files where nothing was found are not read again until their size or date changes. Untick to check everything."},
 											HSpacer{},
 										},
 									},
@@ -293,9 +297,9 @@ func (a *app) build() error {
 											Composite{
 												Layout: HBox{MarginsZero: true},
 												Children: []Widget{
-													Label{AssignTo: &a.summary, Text: "Nothing scanned yet.", Font: Font{Family: "Segoe UI", PointSize: 9, Bold: true}},
+													Label{AssignTo: &a.summary, EllipsisMode: EllipsisEnd, Text: "Nothing scanned yet.", Font: Font{Family: "Segoe UI", PointSize: 9, Bold: true}},
 													HSpacer{},
-													Label{Text: "Yellow = check by eye, not removed unless ticked  ·  right-click a row to add your own rule", TextColor: grey},
+													Label{Text: "Yellow = check first  ·  right-click a row for rules", TextColor: grey, ToolTipText: "Yellow rows are not removed unless you tick them. Right-click a row to add your own rule."},
 													PushButton{AssignTo: &a.tickBtns[0], Text: "Tick all", OnClicked: a.guard(func() { a.tick(func(h *Hit) bool { return true }) })},
 													PushButton{AssignTo: &a.tickBtns[1], Text: "Untick all", OnClicked: a.guard(func() { a.tick(func(h *Hit) bool { return false }) })},
 													PushButton{AssignTo: &a.tickBtns[2], Text: "Promo only", OnClicked: a.guard(func() { a.tick(func(h *Hit) bool { return h.Verdict == Promo }) })},
@@ -579,6 +583,7 @@ func (a *app) captureOptions() {
 	a.s.Recursive = a.recursiveCB.Checked()
 	a.s.Overwrite = a.overwriteRB.Checked()
 	a.s.Backup = a.backupCB.Checked()
+	a.s.SkipSeen = a.skipSeenCB.Checked()
 }
 
 func (a *app) options() CleanOptions {
@@ -608,6 +613,7 @@ func (a *app) setBusy(b bool) {
 	}
 	a.table.SetEnabled(!b)
 	a.recursiveCB.SetEnabled(!b)
+	a.skipSeenCB.SetEnabled(!b)
 	a.overwriteRB.SetEnabled(!b)
 	a.copiesRB.SetEnabled(!b)
 	a.backupCB.SetEnabled(!b && a.overwriteRB.Checked())
@@ -637,6 +643,7 @@ func (a *app) tickedCount() int {
 }
 
 func (a *app) updateSummary() {
+	a.table.Invalidate() // rows change state without changing in number
 	var promo, check, ticked, removed, failed, retry int
 	files := map[*FileReport]bool{}
 	doneFiles := map[*FileReport]bool{}
@@ -826,9 +833,66 @@ func (a *app) openRulesFile() {
 	exec.Command("notepad", p).Start()
 }
 
-func (a *app) logAppend(s string) {
-	a.mw.Synchronize(func() { a.logTE.AppendText(strings.ReplaceAll(s, "\n", "\r\n")) })
+// ticker refreshes the window about 7 times a second while a scan or clean
+// runs: the progress bar, the status line and the new log lines. The work
+// itself never posts to the window for every line, because a fast scan would
+// then keep it too busy to redraw. show runs on the UI thread.
+type ticker struct {
+	a    *app
+	mu   sync.Mutex
+	log  strings.Builder
+	quit chan struct{}
+	once sync.Once
 }
+
+func (a *app) startTicker(show func()) *ticker {
+	t := &ticker{a: a, quit: make(chan struct{})}
+	go func() {
+		every := time.NewTicker(150 * time.Millisecond)
+		defer every.Stop()
+		var queued atomic.Bool // never more than one refresh waiting
+		for {
+			select {
+			case <-t.quit:
+				return
+			case <-every.C:
+			}
+			if queued.Swap(true) {
+				continue
+			}
+			a.mw.Synchronize(func() {
+				queued.Store(false)
+				select {
+				case <-t.quit: // finished meanwhile: do not overwrite the result
+				default:
+					t.flush()
+					show()
+				}
+			})
+		}
+	}()
+	return t
+}
+
+// append takes log text from the worker; flush puts it in the Log tab (UI thread).
+func (t *ticker) append(s string) {
+	t.mu.Lock()
+	t.log.WriteString(s)
+	t.mu.Unlock()
+}
+
+func (t *ticker) flush() {
+	t.mu.Lock()
+	s := t.log.String()
+	t.log.Reset()
+	t.mu.Unlock()
+	if s != "" {
+		t.a.logTE.AppendText(strings.ReplaceAll(s, "\n", "\r\n"))
+	}
+}
+
+// stop ends the refreshes; the caller then flushes on the UI thread.
+func (t *ticker) stop() { t.once.Do(func() { close(t.quit) }) }
 
 // ---------- scan ----------
 
@@ -847,7 +911,7 @@ func (a *app) scan() {
 	a.s.save()
 	customRules.Store(loadUserRules()) // pick up hand edits to rules.txt
 	roots := append([]string{}, a.s.Roots...)
-	recursive := a.s.Recursive
+	recursive, skipSeen := a.s.Recursive, a.s.SkipSeen
 	a.cancel.Store(false)
 	a.stopNote = ""
 	a.model.hits = nil
@@ -856,31 +920,80 @@ func (a *app) scan() {
 	a.logTE.SetText("")
 	a.tabs.SetCurrentIndex(0)
 	a.setBusy(true)
+	a.table.Invalidate()
 	a.progress.SetValue(0)
-	a.setStatus("Listing subtitle files …")
+	a.progress.SetMarqueeMode(true) // the number of files is not known yet
+	a.summary.SetText("Looking for subtitle files …")
+	a.setStatus("Looking for subtitles …")
+
+	start := time.Now()
+	list := &listProgress{}
+	var total, scanned atomic.Int64 // total is 0 while folders are being listed
+	var current atomic.Value
+	current.Store("")
+	tk := a.startTicker(func() {
+		if t := int(total.Load()); t > 0 {
+			a.progress.SetValue(int(scanned.Load()))
+			a.setStatus(workMessage("Scanning", int(scanned.Load()), t, current.Load().(string), time.Since(start)))
+			return
+		}
+		folders, found, cur := list.get()
+		a.setStatus(listMessage(roots, folders, found, cur, time.Since(start)))
+	})
 
 	go func() {
 		defer a.workerRecover()
-		lw := &logWriter{emit: a.logAppend}
+		defer tk.stop()
+		lw := &logWriter{emit: tk.append}
 		lw.Printf("%s\n", header("PREVIEW (nothing changed yet)"))
-		files, hidden, errs := Collect(roots, recursive, a.cancel.Load)
+		stamps := map[string]stamp{}
+		files, hidden, errs := collect(roots, recursive, a.cancel.Load, list, stamps)
 		for _, e := range errs {
 			lw.Printf("  ERROR  %v\n", e)
 		}
 		for _, h := range hidden {
 			lw.Printf("  HIDDEN %s  (not scanned: hidden file or link)\n", relName(roots, h))
 		}
+		// files that were checked before and have not changed are not read again
+		checked := loadChecked(judgeID(customRules.Load()))
+		if recursive && len(errs) == 0 && !a.cancel.Load() {
+			checked.prune(roots, stamps)
+		}
+		unchanged := 0
+		if skipSeen && !a.cancel.Load() {
+			fresh := files[:0]
+			for _, f := range files {
+				if st, ok := stamps[f]; ok && checked.unchanged(f, st) {
+					unchanged++
+				} else {
+					fresh = append(fresh, f)
+				}
+			}
+			files = fresh
+			if unchanged > 0 {
+				lw.Printf("  %d file(s) checked before and not changed since: not read again\n", unchanged)
+			}
+		}
 		a.mw.Synchronize(func() {
+			a.progress.SetMarqueeMode(false)
 			a.progress.SetRange(0, max(1, len(files)))
-			a.setStatus(fmt.Sprintf("Found %d subtitle files, scanning …", len(files)))
+			a.progress.SetValue(0)
+			a.summary.SetText(fmt.Sprintf("Scanning %d subtitle files …", len(files)))
 		})
+		total.Store(int64(len(files)))
 		var reports []*FileReport
 		var hits []*Hit
-		last := time.Now()
-		n := scanFiles(files, scanWorkers(), ScanFile, a.cancel.Load, func(i int, fr *FileReport) {
+		scan := func(p string) *FileReport {
+			current.Store(relName(roots, p))
+			fr := ScanFile(p)
+			scanned.Add(1)
+			return fr
+		}
+		n := scanFiles(files, scanWorkers(), scan, a.cancel.Load, func(i int, fr *FileReport) {
 			f := files[i]
 			reports = append(reports, fr)
 			hits = append(hits, fr.Hits...)
+			checked.note(fr, stamps[f])
 			rel := relName(roots, f)
 			switch {
 			case fr.Err != nil:
@@ -895,17 +1008,10 @@ func (a *app) scan() {
 				}
 				lw.Printf("  %s  %s  #%d %s  %s  [%s]\n", tag, rel, h.Cue.Index+1, h.Cue.Time, short(h.Cue.Text, 80), h.Reason)
 			}
-			if time.Since(last) > 80*time.Millisecond || i == len(files)-1 {
-				last = time.Now()
-				n, name := i+1, rel
-				a.mw.Synchronize(func() {
-					a.progress.SetValue(n)
-					a.setStatus(fmt.Sprintf("Scanning %d / %d   %s", n, len(files), name))
-				})
-			}
 		})
+		checked.save() // also after Stop: the next scan goes on from here
 		// Stop while the folders were still being listed also counts
-		stopped := n < len(files) || (n == 0 && a.cancel.Load())
+		stopped := n < len(files) || (n == 0 && unchanged == 0 && a.cancel.Load())
 		if stopped {
 			lw.Printf("  STOPPED by user after %d files\n", n)
 		}
@@ -933,7 +1039,7 @@ func (a *app) scan() {
 			}
 		}
 		breakdown := extBreakdown(reports)
-		lw.Printf("\nSubtitle files found: %d  (%s)   hidden files not scanned: %d\n", len(reports), breakdown, len(hidden))
+		lw.Printf("\nSubtitle files read: %d  (%s)   unchanged, not read: %d   hidden, not scanned: %d\n", len(reports), breakdown, unchanged, len(hidden))
 		note := strings.Join(skipNotes, "; ")
 		if skipped > len(skipNotes) {
 			note += "; more in the Log tab"
@@ -942,10 +1048,13 @@ func (a *app) scan() {
 			Scanned: len(reports), Total: len(files),
 			Promo: promo, PromoFiles: len(pfiles), Check: check,
 			Skipped: skipped, SkipNote: note,
-			Hidden: len(hidden), Problems: len(errs), Stopped: stopped,
+			Hidden: len(hidden), Problems: len(errs), Stopped: stopped, Unchanged: unchanged,
 		})
 		lw.Printf("\n%s\n", msg)
+		tk.stop()
 		a.mw.Synchronize(func() {
+			tk.flush()
+			a.progress.SetValue(n)
 			a.reports = reports
 			a.scanRoots = roots
 			a.model.hits = hits
@@ -955,6 +1064,9 @@ func (a *app) scan() {
 			}
 			a.setBusy(false)
 			a.updateSummary()
+			if len(reports) == 0 && unchanged > 0 && !stopped {
+				a.summary.SetText("Nothing new: every file was checked before and has not changed.")
+			}
 			a.setStatus(msg)
 			a.focusNext()
 			if a.closeWhenDone {
@@ -997,10 +1109,19 @@ func (a *app) clean() {
 	}
 	a.progress.SetRange(0, max(1, len(todo)))
 	a.progress.SetValue(0)
+	start := time.Now()
+	var handledN atomic.Int64
+	var current atomic.Value
+	current.Store("")
+	tk := a.startTicker(func() {
+		a.progress.SetValue(int(handledN.Load()))
+		a.setStatus(workMessage("Cleaning", int(handledN.Load()), len(todo), current.Load().(string), time.Since(start)))
+	})
 
 	go func() {
 		defer a.workerRecover()
-		lw := &logWriter{emit: a.logAppend}
+		defer tk.stop()
+		lw := &logWriter{emit: tk.append}
 		lw.Printf("\n%s\n", header(modeName(o)))
 		var fixed []string
 		var cues, errs int
@@ -1017,7 +1138,9 @@ func (a *app) clean() {
 				lw.Printf("== %s\n", r)
 			}
 			rel := relName(roots, fr.Path)
+			current.Store(rel) // the file being saved now
 			n, err := CleanFile(fr, o)
+			handledN.Add(1)
 			if err != nil {
 				errs++
 				lw.Printf("  ERROR  %s: %v\n", rel, err)
@@ -1026,7 +1149,7 @@ func (a *app) clean() {
 				fixed = append(fixed, fmt.Sprintf("%s  [%d promo cue(s) removed]", fr.Path, n))
 				lw.Printf("  FIXED  %s  [%d promo cue(s) removed]\n", rel, n)
 			}
-			n1, name, f, cerr := i+1, rel, fr, err
+			f, cerr := fr, err
 			a.mw.Synchronize(func() {
 				// table state is only touched on the UI thread
 				switch {
@@ -1054,8 +1177,6 @@ func (a *app) clean() {
 						}
 					}
 				}
-				a.progress.SetValue(n1)
-				a.setStatus(fmt.Sprintf("Cleaning %d / %d   %s", n1, len(todo), name))
 			})
 		}
 		// summary in the same shape as v0.1
@@ -1089,7 +1210,10 @@ func (a *app) clean() {
 		done := cleanMessage(cleanResult{Done: handled, Todo: len(todo), Fixed: len(fixed), Cues: cues, Errors: errs, Unticked: len(checks), Stopped: stopped})
 		lw.Printf("%s\n", done)
 		saved := lw.save()
+		tk.stop()
 		a.mw.Synchronize(func() {
+			tk.flush()
+			a.progress.SetValue(handled)
 			a.model.PublishRowsReset()
 			if stopped {
 				a.stopNote = fmt.Sprintf("Clean stopped: %d of %d file(s) done, the rest untouched", handled, len(todo))
@@ -1328,6 +1452,7 @@ func (a *app) workerRecover() {
 	if r := recover(); r != nil {
 		stack := string(debug.Stack())
 		a.mw.Synchronize(func() {
+			a.progress.SetMarqueeMode(false)
 			a.setBusy(false)
 			a.reportCrash(r, stack)
 		})

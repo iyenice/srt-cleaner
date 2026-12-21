@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-const appVersion = "1.0.1"
+const appVersion = "1.0.2"
 
 // Settings are remembered between runs in settings.json next to the exe.
 type Settings struct {
@@ -15,6 +15,7 @@ type Settings struct {
 	Recursive  bool     `json:"recursive"`
 	Overwrite  bool     `json:"overwrite"`
 	Backup     bool     `json:"backup"`
+	SkipSeen   bool     `json:"skip_unchanged"`
 	Servers    []string `json:"servers"`
 	LastServer string   `json:"last_server"`
 	W          int      `json:"width"`
@@ -23,7 +24,7 @@ type Settings struct {
 }
 
 func defaultSettings() *Settings {
-	return &Settings{Recursive: true, Overwrite: true, Backup: false}
+	return &Settings{Recursive: true, Overwrite: true, Backup: false, SkipSeen: true}
 }
 
 var (

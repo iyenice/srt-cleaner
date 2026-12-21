@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Status-line texts. They are kept short (zero counts are left out) so the
@@ -17,6 +18,7 @@ type scanResult struct {
 	SkipNote          string // first skip reasons, already shortened
 	Hidden, Problems  int
 	Stopped           bool
+	Unchanged         int // not read again: checked before and not changed since
 }
 
 func scanMessage(r scanResult) string {
@@ -25,6 +27,13 @@ func scanMessage(r scanResult) string {
 		// also when Stop came while the folders were still being listed: then
 		// the number of files is not known
 		return "Scan STOPPED before any file was checked. Press Scan to start again."
+	}
+	if r.Unchanged > 0 && r.Scanned == 0 {
+		s := fmt.Sprintf("Nothing new: all %d files were checked before and have not changed.", r.Unchanged)
+		if r.Problems > 0 {
+			s += fmt.Sprintf(" %d problem(s) in the Log tab.", r.Problems)
+		}
+		return s
 	}
 	if r.Stopped {
 		fmt.Fprintf(&b, "Scan STOPPED after %d of %d files (the rest were not scanned): ", r.Scanned, r.Total)
@@ -50,6 +59,9 @@ func scanMessage(r scanResult) string {
 			s += " (" + r.SkipNote + ")"
 		}
 		parts = append(parts, s)
+	}
+	if r.Unchanged > 0 && r.Scanned > 0 {
+		parts = append(parts, fmt.Sprintf("%d unchanged file(s) skipped", r.Unchanged))
 	}
 	if r.Hidden > 0 {
 		parts = append(parts, fmt.Sprintf("%d hidden not scanned", r.Hidden))
@@ -96,6 +108,26 @@ func stoppedScanNote(scanned, total int) string {
 		return "Scan stopped before any file was checked"
 	}
 	return fmt.Sprintf("Scan stopped after %d of %d files", scanned, total)
+}
+
+// clock shows elapsed time as 0:35 or 1:02:03.
+func clock(d time.Duration) string {
+	s := int(d.Seconds())
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
+// listMessage is shown while folders are listed. The running clock shows that
+// the app is alive even when one folder of a slow share takes long.
+func listMessage(roots []string, folders, files int, current string, d time.Duration) string {
+	return fmt.Sprintf("Looking for subtitles: %d found in %d folders · %s · %s", files, folders, clock(d), relName(roots, current))
+}
+
+// workMessage is shown while files are scanned or cleaned.
+func workMessage(verb string, done, total int, current string, d time.Duration) string {
+	return fmt.Sprintf("%s %d of %d files (%d%%) · %s · %s", verb, done, total, 100*done/max(1, total), clock(d), current)
 }
 
 // shortNote trims a skip reason for the status line.
