@@ -84,3 +84,21 @@ func TestScanFilesRunsAtTheSameTime(t *testing.T) {
 		t.Errorf("80 files of 20 ms took %v", d)
 	}
 }
+
+// Stop does not wait for a file on a share that has stopped answering.
+func TestScanFilesStopsWhileAReadHangs(t *testing.T) {
+	hang := make(chan struct{})
+	defer close(hang)
+	var stop atomic.Bool
+	time.AfterFunc(100*time.Millisecond, func() { stop.Store(true) })
+	t0 := time.Now()
+	n := scanFiles(names(20), 4, func(p string) *FileReport {
+		if p == "3" {
+			<-hang
+		}
+		return &FileReport{Path: p}
+	}, stop.Load, func(int, *FileReport) {})
+	if d := time.Since(t0); n != 3 || d > 2*time.Second {
+		t.Errorf("returned %d after %v", n, d)
+	}
+}

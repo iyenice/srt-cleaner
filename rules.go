@@ -44,16 +44,18 @@ var (
 	// linkish: a web address or a known subtitle/torrent site. Advert phrases
 	// such as "watch movies online" only count as promo next to one of these.
 	linkish = regexp.MustCompile(`(?i)https?://|\bwww\.|\b[a-z0-9-]+\.(com|org|net|info|io|me|tv|bz|mx|lt|am|ag|rs|pm|to|gg|cc|ws|xyz|club|site|online|live|vip|app|link|ru|tr|de|fr|es|it|nl|pl|cz|hr|si|ba|uk|co)\b|\bt\.me/|\byts\b|\byify\b|opensub|subscene|addic7ed|podnapisi|titlovi|rarbg`)
+	// spoken: a promo code read out in a scene ("Use promo code PIZZA, it's half off")
+	spoken = regexp.MustCompile(`(?i)\b(it's|that's|i'm|you're|he's|she's|we're|they're|i'll|you'll|i|me)\b`)
 	// creditVeto: "Encoded by the Enigma machine", "Subtitles by the way",
 	// "Translated by whom?", "Timing by sunset is crucial" are dialogue, not
 	// credits: a credit names someone and has no verb of its own.
-	creditVeto = regexp.MustCompile(`(?i)\bby\s*:?\s*(the|a|an|my|your|his|her|our|their|its|this|that|these|those|whom|who|what|which|me|him|us|them|you|it|then|now|tomorrow|tonight|today|noon|midnight|morning|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday|way|god|hand|accident|mistake|far|myself|yourself|himself|herself|ourselves|themselves|one|two|three|ten|hundreds|thousands|car|train|plane|bus|boat|phone|email|mail|force|law|chance|default|design|heart|name)\b|\?\s*$|\b(is|are|was|were|will|would|can|could|should|must|has|have|had|isn't|aren't|wasn't|don't|didn't|won't)\b`)
+	creditVeto = regexp.MustCompile(`(?i)\bby\s*:?\s*(the|a|an|my|your|his|her|our|their|its|this|that|these|those|whom|who|what|which|me|him|us|them|you|it|then|now|tomorrow|tonight|today|noon|midnight|morning|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday|way|god|hand|accident|mistake|far|myself|yourself|himself|herself|ourselves|themselves|one|two|three|ten|hundreds|thousands|car|train|plane|bus|boat|phone|email|mail|force|law|chance|default|design|heart|name)\b|\?\s*$|\b(is|are|was|were|will|would|can|could|should|must|has|have|had|isn't|aren't|wasn't|don't|didn't|won't|that's|it's|he's|she's|there's|who's|what's|i'm|you're|we're|they're)\b`)
 )
 
 // promoRules: a cue matching any of these is an injected advert or a credit
 // line. Weak phrases need a link (need) or a name (veto), so dialogue such as
 // "I downloaded from the server" or "Encoded by the Enigma machine" is kept.
-var promoRules = []rule{
+var promoRules = append([]rule{
 	// release-group / site injections
 	r(`\bdownloaded\s+from\b`, "\"downloaded from\" promo", "downloaded").needs(linkish),
 	r(`\bofficial\b.{0,30}\bsite\s*:`, "\"official … site\" promo", "official"),
@@ -64,7 +66,7 @@ var promoRules = []rule{
 		"open", "subscene", "addic7ed", "podnapisi", "subtitles", "cenflix", "my-subs", "getdirectlink", "hdmovie8", "explosiveskull", "psarips", "titlovi", "osdb"),
 	r(`remove\s+all\s+ads|opt\s+out\s+of\s+all\s+ads|advertise\s+your\s+(product|brand|business)|support\s+us\s+and\s+become\s+(a\s+)?vip|become\s+a?\s*vip\s+member`, "advert", "ads", "advertise", "vip").needs(linkish),
 	r(`watch\s+(movies|films)\s+(and\s+tv\s+shows\s+)?online|free\s+online\s+movies|want\s+more\s+fun\s+like\b.*\bmovie|free\s+warez|best\s+(movie|subtitle)s?\s+site`, "advert", "watch", "online", "want", "warez", "best").needs(linkish),
-	r(`\b(use|enter)\s+promo\s*code\s+\S|promo\s*code\s*:\s*\S`, promoCodeReason, "promo"),
+	r(`\b(use|enter)\s+promo\s*code\s+\S|promo\s*code\s*:\s*\S`, promoCodeReason, "promo").vetoes(spoken),
 	r(`\b1xbet\b|\bbet365\b|\bmelbet\b`, "betting advert", "1xbet", "bet365", "melbet"),
 	r(`\bt\.me/|\btelegram\b.{0,40}(@\w|t\.me/|https?://|\bwww\.|\bchannel\b|\bkanal)|\btelegram\s*:\s*@`, "telegram link", "t.me/", "telegram"),
 	// streaming-service info cards ("More information at www.wannatalkaboutit.com"), in any language
@@ -76,9 +78,8 @@ var promoRules = []rule{
 	// translator/encoder credits use everyday verbs, so only at the start or end of a file
 	r(`^\W*(english\s+)?(translations?|translated|transcripts?|transcribed|timing|timed|corrected|corrections|subedit(ed)?|ripped|encoded|re-?encoded|proofread)(\s+(and|&|/)\s+\w+)?\s+by\b\s*:?`, weakCreditReason, "by").vetoes(creditVeto),
 	r(`^\W*(english\s+)?(subtitles|subs|srt|captions|closed\s+captions?|captioning|sync(ed)?|re-?sync(ed)?|ripped|encoded|altyaz[ıi]|[çc]eviri|untertitel|sous-titres?|subt[íi]tulos|legendas|prijevod|prevod|napisy|t[łl]umaczenie|titulky|ondertiteling|undertekster|tekstning)\s*:\s*\S.{0,30}$`, creditLabel, ":"),
-	r(`^\W*(subt[íi]tulos|traducci[óo]n|traducido|legendas|tradu[çc][ãa]o|traduzido)\s+por\s+\S`, creditLabel, "por"),
 	r(`captioned\s+by\s+(the\s+national|visual\s+data|vitac)|caption(s|ing)?\s+by\s+(vitac?|cci|ncsi)\b|caption(s|ing)?\s+(made\s+possible|provided|paid\s+for|sponsored)\s+by\b|media\s+access\s+group\s+at\s+wgbh|beta\s+version\s+softsub`, "captioning credit", "caption", "media", "softsub"),
-}
+}, foreignCreditRules()...)
 
 // suspectRules: worth a look, never removed unless ticked in the preview.
 var suspectRules = []rule{
@@ -87,6 +88,7 @@ var suspectRules = []rule{
 		".com", ".net", ".org", ".io", ".info", ".club", ".site", ".online", ".live", ".vip", ".app", ".cc", ".ws", ".xyz", ".gov", ".tv", ".bz", ".gg", ".mx"),
 	r(`^\W*(subtitles?|subs?|captions?)\b.{0,20}\bby\b`, "possible credit", "by"),
 	r(`^\W*(encoded|ripped|synced)\s+by\b`, "possible credit", "by"),
+	foreignSuspectRule(),
 }
 
 var (
@@ -200,37 +202,52 @@ func isASCII(s string) bool {
 }
 
 // litIndex finds the rules worth trying in one pass over a cue: bit i of an
-// entry is set when a literal of rule i starts with that pair of bytes. Pairs
-// share entries, so it can name too many rules but never too few.
-type litIndex [1024]uint64
+// entry is set when a literal of rule i starts with those bytes. Literals of
+// one, two and more bytes have their own table. Byte groups share entries, so
+// it can name too many rules but never too few.
+type litIndex struct {
+	one   [256]uint64
+	two   [1024]uint64
+	three [8192]uint64
+}
 
-func pairSlot(a, b byte) int { return (int(a)*33 ^ int(b)) & 1023 }
+func slot2(a, b byte) int    { return (int(a)*33 ^ int(b)) & 1023 }
+func slot3(a, b, c byte) int { return ((int(a)*31^int(b))*37 ^ int(c)) & 8191 }
 
 func indexLits(rules []rule) *litIndex {
 	if len(rules) > 64 {
 		panic("litIndex holds 64 rules")
 	}
-	var x litIndex
+	x := new(litIndex)
 	for i, ru := range rules {
 		for _, l := range ru.lits {
-			if len(l) == 1 { // any byte may follow
-				for b := 0; b < 256; b++ {
-					x[pairSlot(l[0], byte(b))] |= 1 << i
-				}
-				continue
+			switch len(l) {
+			case 0:
+				panic("empty literal in rule " + ru.reason)
+			case 1:
+				x.one[l[0]] |= 1 << i
+			case 2:
+				x.two[slot2(l[0], l[1])] |= 1 << i
+			default:
+				x.three[slot3(l[0], l[1], l[2])] |= 1 << i
 			}
-			x[pairSlot(l[0], l[1])] |= 1 << i
 		}
 	}
-	return &x
+	return x
 }
 
 func (x *litIndex) candidates(low string) (set uint64) {
-	for i := 0; i+1 < len(low); i++ {
-		set |= x[pairSlot(low[i], low[i+1])]
-	}
-	if n := len(low); n > 0 {
-		set |= x[pairSlot(low[n-1], 0)]
+	var a, b byte // the two bytes before c
+	for i := 0; i < len(low); i++ {
+		c := low[i]
+		set |= x.one[c]
+		if i > 0 {
+			set |= x.two[slot2(b, c)]
+		}
+		if i > 1 {
+			set |= x.three[slot3(a, b, c)]
+		}
+		a, b = b, c
 	}
 	return set
 }

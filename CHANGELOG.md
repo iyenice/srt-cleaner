@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0 (2026-12-22)
+
+Detection
+- Translator and subtitle credits in about 30 languages ("Traduction : X", "Vertaald door X", "Перевод: X", "Çeviren: X"), at the start or end of a file only, and only when the cue holds nothing but the credit and a name. With the name in small letters after "by" it is shown as a check row.
+- Fixed: Spanish and Portuguese lines such as "Traducido por mi hermana." at the start or end of a film were removed.
+- "Translated by …" and "Use promo code …" followed by ordinary speech ("it's half off") are kept.
+- On the 286-line holdout: 74 of 110 adverts removed (was 60), still no dialogue line removed. The holdout results were known when these rules were written, so this is no longer an independent score. On 31,338 real cues, all judged as if they stood at the start of a film, only the 20 real promo cues matched.
+
+Fixed
+- Starting a new version while an old one is open now says so, instead of doing nothing.
+- Stop no longer waits for a file on a share that has stopped answering, and "Stopping …" stays visible.
+
 ## 1.0.3 (2026-12-22)
 
 - Network / NAS: the first share or folder is no longer selected for you, so "Add selected" cannot add the wrong one. The window shows the full path that will be added.

@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sync/atomic"
+	"time"
 )
 
 // scanWorkers: how many files are read at the same time. On a NAS most of the
@@ -47,6 +48,8 @@ func scanFiles(files []string, workers int, scan func(string) *FileReport, cance
 			}
 		}()
 	}
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
 	var pending []chan result
 	next := 0
 	for done := range files {
@@ -59,7 +62,17 @@ func scanFiles(files []string, workers int, scan func(string) *FileReport, cance
 		if cancel != nil && cancel() {
 			return done
 		}
-		r := <-pending[0]
+		var r result
+		for got := false; !got; {
+			select {
+			case r = <-pending[0]:
+				got = true
+			case <-tick.C: // a share that does not answer must not hold up Stop
+				if cancel != nil && cancel() {
+					return done
+				}
+			}
+		}
 		pending = pending[1:]
 		if r.fail != "" {
 			panic(r.fail)

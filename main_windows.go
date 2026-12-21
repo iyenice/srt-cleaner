@@ -867,6 +867,9 @@ func (a *app) startTicker(show func()) *ticker {
 				default:
 					t.flush()
 					show()
+					if a.cancel.Load() {
+						a.setStatus("Stopping … finishing the file being saved, if any.")
+					}
 				}
 			})
 		}

@@ -29,6 +29,11 @@ func alreadyRunning() bool {
 			win.ShowWindow(hwnd, win.SW_RESTORE)
 		}
 		win.SetForegroundWindow(hwnd)
+	} else {
+		// another version: its title differs. Without a word it would look as
+		// if the new exe did not start.
+		text, _ := syscall.UTF16PtrFromString("Another version of SRT Cleaner is still open.\n\nClose it first, then start this one again.")
+		win.MessageBox(0, text, title, win.MB_OK|win.MB_ICONINFORMATION|win.MB_SETFOREGROUND)
 	}
 	return true
 }

@@ -423,4 +423,4 @@ func hook(stage string) error {
 }
 
 // positional: reasons that only count as promo near the start or end of a file.
-var positional = map[string]bool{creditLabel: true, moreInfoReason: true, weakCreditReason: true, promoCodeReason: true}
+var positional = map[string]bool{creditLabel: true, moreInfoReason: true, weakCreditReason: true, promoCodeReason: true, foreignCreditReason: true}
