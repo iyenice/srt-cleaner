@@ -60,6 +60,10 @@ var workVeto = regexp.MustCompile(creditVeto.String() + `|^(?-i:translat|transcr
 // ownSite: "downloaded from the company site, www.…" is somebody talking.
 var ownSite = regexp.MustCompile(`(?i)\bfrom\s+(the|a|an|my|your|his|her|our|their|this|that|some)\b`)
 
+// telegramAdvert: "Join the Telegram group." is something people in films say;
+// adverts name their own channel, a link or an @name.
+var telegramAdvert = regexp.MustCompile(linkish.String() + `|@\w|(?i:\b(our|my|notre|nuestro|nosso|nostro|unser(em|en)?|nasz(ego|ym)?|kanal[ıi]m[ıi]z\w*)\b|наш)`)
+
 // talk: somebody is speaking about the site or the telegram, so it is no advert.
 var talk = regexp.MustCompile(`(?i)\?\W*$|\b(i|i'm|me|my|he|she|his|her|we|was|were|did|does|said|says|sent|had|sir|is\s+it|it's|that's)\b`)
 
@@ -103,7 +107,7 @@ var promoRules = append([]rule{
 	r(`\b1xbet\b|\bmelbet\b|\bbetwinner\d*\b|\bmostbet\b`, "betting advert", "1xbet", "melbet", "betwinner", "mostbet"),
 	r(`\bbet365\b`, "betting advert", "bet365").needs(linkish), // people in films do say this name
 	r(`\bt\.me/|\btelegram\b.{0,40}(@\w|https?://|\bwww\.)|\btelegram\s*:\s*@`, "telegram link", "t.me/", "telegram"),
-	r(`\btelegram\s+(channel|group|kanal)|\bkanal\w*\s+(na\s+)?telegram|@\w+\s+(on|en|auf|su|na|no)\s+telegram\b`, "telegram channel", "telegram").vetoes(talk),
+	r(`\btelegram\s+(channel|group|kanal)|\bkanal\w*\s+(na\s+)?telegram|@\w+\s+(on|en|auf|su|na|no)\s+telegram\b`, "telegram channel", "telegram").needs(telegramAdvert).vetoes(talk),
 	// streaming-service info cards ("More information at www.wannatalkaboutit.com"), in any language
 	r(`wannatalkaboutit\s*\.\s*com`, infoCardReason, "wannatalkaboutit"),
 	r(`(\bmore|\bm[áa]s|\bmais|\bplus\s+d['’]\s*|\bweitere|\bmehr|\bmaggiori|\bulteriori|\bmeer|\bmere?|\bwi[ęe]cej|\bv[íi]ce|\bdaha\s+fazla)\s*(info|bilgi)\S*\s.{0,40}(https?://|\bwww\.|\.(com|org|net)\b)`, moreInfoReason, "info", "bilgi"),

@@ -22,7 +22,7 @@ type Cue struct {
 // Doc is a parsed subtitle file that can be rebuilt with some cues dropped.
 type Doc struct {
 	Format   string // srt, vtt, microdvd, ass
-	Encoding string // utf-8, utf-8-bom, utf-16le, utf-16be, 8-bit
+	Encoding string // utf-8, utf-8-bom, utf-16le, utf-16be, 8-bit, damagedUTF8
 	src      string // decoded text, without trailing zero padding
 	pad      string // trailing zero padding, written back as it was
 	bom      bool   // UTF-16: the file started with a byte-order mark
@@ -118,7 +118,34 @@ func decode(b []byte) (string, string, bool) {
 	if isUTF8(b) {
 		return string(b), "utf-8", false
 	}
+	if mostlyUTF8(b) {
+		return string(b), damagedUTF8, false
+	}
 	return string(b), "8-bit", false
+}
+
+// damagedUTF8: UTF-8 with a few bytes that are not (a cut-off copy, or a line
+// pasted in from an old file). Like 8-bit text it is written back byte for byte.
+const damagedUTF8 = "utf-8 (damaged)"
+
+// mostlyUTF8: 8-bit text hardly ever holds a valid UTF-8 letter by accident, and
+// then has many more letters that are not: the majority decides.
+func mostlyUTF8(b []byte) bool {
+	good, bad := 0, 0
+	for i := 0; i < len(b); {
+		if b[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+		r, n := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && n == 1 {
+			bad++
+		} else {
+			good++
+		}
+		i += n
+	}
+	return good > bad
 }
 
 func encode16(s string, be, bom bool) []byte {
@@ -264,6 +291,10 @@ func (d *Doc) parseLines(s string, cueOf func(string) (bool, string, string)) {
 	}
 }
 
+// cuesIn estimates the number of cues, to reserve memory. A cue takes more than
+// 20 bytes, so a junk file full of arrows cannot ask for too much.
+func cuesIn(s string) int { return min(strings.Count(s, "-->"), len(s)/20) }
+
 // linesAt splits a block into lines without their endings, and returns where
 // each line starts in src (block starts at off). Same lines as replacing
 // "\r\n" with "\n" and splitting at "\n".
@@ -286,6 +317,8 @@ func (d *Doc) parseBlocks(s string) {
 	body := strings.TrimLeft(s, "\r\n")
 	off0 := len(s) - len(body)
 	trimmed := strings.TrimRight(body, "\r\n \t")
+	n := cuesIn(trimmed) // growing the lists step by step cost more than reading
+	d.Cues, d.parts = make([]Cue, 0, n), make([]part, 0, n)
 	for _, sp := range splitBlockSpans(trimmed) {
 		bs, be := off0+sp[0], off0+sp[1]
 		blk := s[bs:be]
@@ -408,7 +441,7 @@ func splitBlockSpans(s string) [][2]int {
 	if s == "" {
 		return [][2]int{{0, 0}}
 	}
-	var out [][2]int
+	out := make([][2]int, 0, cuesIn(s)+1)
 	start := 0
 	for i := 0; i < len(s); i++ {
 		j := i

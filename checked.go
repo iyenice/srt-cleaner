@@ -28,7 +28,7 @@ type checkedFiles struct {
 
 // judgeVersion is the app version that last changed how cues are judged. Raise
 // it with every change to the detection, so all files are checked again.
-const judgeVersion = "1.2.1"
+const judgeVersion = "1.2.2"
 
 // judgeID changes with judgeVersion and with rules.txt: then every file is
 // checked again.

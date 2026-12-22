@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,7 +82,11 @@ func ScanFile(path string) *FileReport {
 		fr.Skipped = "larger than 20 MB, not a text subtitle"
 		return fr
 	}
-	b, err := os.ReadFile(path)
+	b, err := readSubtitle(path)
+	if err == errVobSub {
+		fr.Skipped = err.Error()
+		return fr
+	}
 	if err != nil {
 		fr.Err = err
 		return fr
@@ -112,9 +117,33 @@ func ScanFile(path string) *FileReport {
 	return fr
 }
 
+var errVobSub = errors.New("picture subtitle (VobSub), there is no text in it")
+
+// readSubtitle reads a file. A .sub file can also hold pictures, often many
+// megabytes: its first bytes tell, and the rest is not fetched from the NAS.
+func readSubtitle(path string) ([]byte, error) {
+	if !strings.EqualFold(filepath.Ext(path), ".sub") {
+		return os.ReadFile(path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	head := make([]byte, 4)
+	n, err := io.ReadFull(f, head)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return nil, err
+	}
+	if bytes.Equal(head[:n], []byte{0, 0, 1, 0xBA}) { // MPEG pack header
+		return nil, errVobSub
+	}
+	return io.ReadAll(io.MultiReader(bytes.NewReader(head[:n]), f))
+}
+
 // readableCue is the cue as it is judged and shown, see readable.
 func readableCue(encoding string, c Cue) Cue {
-	if encoding != "8-bit" {
+	if encoding != "8-bit" && encoding != damagedUTF8 {
 		return c
 	}
 	c.Text = readable(encoding, c.Text)

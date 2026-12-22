@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.2 (2026-12-22)
+
+Fixed
+- "Join the Telegram group." said in a film was removed. A Telegram line is now only removed with a link, an @name or "our/my channel"; otherwise it is a check row.
+- One wrong byte in a UTF-8 file made the app read the whole file as old 8-bit text (since 1.2.0): letters outside English were shown wrongly and credits with such letters were missed.
+- Picture subtitles (VobSub `.sub`, often several MB each) were read completely on every scan only to be skipped. Now the first 4 bytes are enough.
+
+Faster
+- About 35% less memory is allocated during a scan, and it is slightly faster (about 7% with one worker on a benchmark of 2,000 files).
+
+All files are read once more after this update, because the detection changed.
+
 ## 1.2.1 (2026-12-22)
 
 Dialogue that was removed and is now kept

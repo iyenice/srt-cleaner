@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // Old Turkish and West European files are 8-bit without saying which code page.
 // Such a file is written back byte for byte, but its text is judged and shown
@@ -17,15 +20,27 @@ var cp1254 = [32]rune{
 
 var cp1254Turkish = map[byte]rune{0xD0: 'Ğ', 0xDD: 'İ', 0xDE: 'Ş', 0xF0: 'ğ', 0xFD: 'ı', 0xFE: 'ş'}
 
-// readable returns cue text as it is judged and shown. Only 8-bit text changes.
+// readable returns cue text as it is judged and shown. Only 8-bit text changes,
+// and the wrong bytes of damaged UTF-8.
 func readable(encoding, s string) string {
-	if encoding != "8-bit" || isASCII(s) {
+	if encoding == damagedUTF8 {
+		if utf8.ValidString(s) {
+			return s
+		}
+	} else if encoding != "8-bit" || isASCII(s) {
 		return s
 	}
 	var b strings.Builder
 	b.Grow(len(s) + len(s)/4)
 	for i := 0; i < len(s); i++ {
 		c := s[i]
+		if encoding == damagedUTF8 {
+			if r, n := utf8.DecodeRuneInString(s[i:]); r != utf8.RuneError || n > 1 {
+				b.WriteString(s[i : i+n])
+				i += n - 1
+				continue
+			}
+		}
 		switch r, turkish := cp1254Turkish[c]; {
 		case c < 0x80:
 			b.WriteByte(c)
