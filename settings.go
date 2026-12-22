@@ -9,7 +9,7 @@ import (
 	"sync"
 )
 
-const appVersion = "1.2.2"
+const appVersion = "1.0.0"
 
 // Settings are remembered between runs in settings.json next to the exe.
 type Settings struct {
