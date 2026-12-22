@@ -19,18 +19,49 @@ var creditLabels = []string{
 	"traduzione", "sottotitoli", "sincronizzazione", "revisione",
 	"traducción", "traduccion", "subtítulos", "subtitulos", "sincronización", "corrección",
 	"tradução", "legendas", "legendagem", "sincronia", "revisão",
-	"traducerea", "traducere", "subtitrarea", "subtitrare", "sincronizare",
+	"legenda", "traducerea", "traducere", "subtitrarea", "subtitrare", "sincronizare",
 	// German, Dutch, Nordic
 	"übersetzung", "übersetzt von", "untertitel", "untertitelung", "vertaling", "ondertiteling", "ondertitels",
 	"oversættelse", "undertekster", "oversettelse", "översättning", "undertexter", "undertextning", "käännös", "suomennos", "tekstitys",
+	"tekster", "svensk text", "dansk tekst", "danske tekster", "norsk tekst", "norske tekster",
 	// Slavic
 	"tłumaczenie", "napisy", "korekta", "synchronizacja", "dopasowanie",
 	"překlad", "titulky", "časování", "preklad", "prevod", "prijevod", "obrada", "titlovi",
-	"перевод", "субтитры", "редактор субтитров", "переклад", "субтитри", "превод",
+	"перевод", "субтитры", "редактор субтитров", "переклад", "субтитри", "превод", "prijevod titlova", "prevod titlova",
 	// other
-	"fordította", "fordítás", "felirat", "μετάφραση", "υπότιτλοι", "απόδοση διαλόγων",
-	"çeviren", "çeviri", "altyazı", "senkron", "ترجمة", "الترجمة", "תרגום", "字幕", "字幕组", "자막", "phụ đề", "terjemahan", "penerjemah",
+	"fordította", "fordítás", "felirat", "μετάφραση", "υπότιτλοι", "απόδοση διαλόγων", "υποτιτλισμός",
+	"çeviren", "çevirmen", "çeviri", "altyazı", "alt yazı", "altyazı çevirmeni", "alt yazı çevirmeni", "altyazı çeviri", "senkron", "ترجمة", "الترجمة", "תרגום", "字幕", "字幕组", "자막", "phụ đề", "terjemahan", "penerjemah",
 }
+
+// secondLabels only count next to one of the labels ("Çeviri ve Düzenleme: X").
+var secondLabels = []string{
+	"düzenleme", "düzeltme", "zamanlama", "uyarlama", "adaptation", "adaptación", "adattamento", "adaptação", "adaptare", "adaptarea",
+	"bearbeitung", "anpassung", "timing", "sync", "synchro", "redakcja", "úprava", "обработка", "тайминг", "corrections", "correzioni", "correcciones", "correções",
+}
+
+// everydayAnswers: what follows a label in a menu or a scene ("Çeviri: Hayır",
+// "Untertitel: Deutsch"). Yes, no, nothing, ready, and names of languages.
+const answerTail = `[\s\pP]*$`
+
+var everydayAnswers = `(` + strings.Join([]string{
+	"evet", "hayir", "yok", "var", "tamam", "a[çc]ik", "kapali", "hazir", "hi[çc]", "[şs]imdi", "yarin", "bug[üu]n",
+	"oui", "non", "rien", "aucune?", "maintenant", "demain", "impossible", "termin[ée]e?", "pr[êe]te?s?",
+	"s[iì]", "s[ií]", "no", "niente", "nulla", "nessun[oa]", "domani", "adesso", "ora", "complet(at)?[oa]", "pronto", "pronta", "fatto", "fatta",
+	"nada", "ninguna?", "ma[ñn]ana", "ahora", "listo", "lista", "hoy", "n[ãa]o", "sim", "nenhuma?", "agora", "amanh[ãa]", "hoje",
+	"ja", "nein", "nichts", "keine?", "morgen", "jetzt", "heute", "fertig", "nee", "niets", "geen", "nu", "nej", "ingen", "inget", "intet", "nei", "klar",
+	"tak", "nie", "nic", "brak", "jutro", "teraz", "dzisiaj", "ano", "ne", "da", "nista", "ni[šs]ta", "sutra", "z[íi]tra", "zajtra",
+	"да", "нет", "ничего", "сейчас", "завтра", "сегодня", "готово", "готов", "ні", "так", "не", "няма",
+	"uno", "dos", "tres", "eins", "zwei", "drei", "deux", "trois", "due", "tre", "iki",
+	"t[üu]rk[çc]e", "ingilizce", "almanca", "fransizca", "ispanyolca", "italyanca", "rus[çc]a", "arap[çc]a",
+	"fran[çc]ais", "anglais", "allemand", "espagnol", "italien", "russe", "arabe", "turc",
+	"italiano", "inglese", "francese", "tedesco", "spagnolo", "espa[ñn]ol", "ingl[ée]s", "franc[ée]s", "alem[áa]n", "alem[ãa]o", "portugu[êe]s", "espanhol", "franc[êe]s", "ingl[êe]s", "rom[âa]n[ăa]", "englez[ăa]",
+	"deutsch", "englisch", "franz[öo]sisch", "spanisch", "italienisch", "t[üu]rkisch", "russisch", "nederlands", "engels", "duits", "frans",
+	"svenska", "engelska", "dansk", "engelsk", "norsk", "suomi", "englanti",
+	"polski[eai]?", "angielski[eai]?", "niemiecki[eai]?", "[čc]esk[yýáaé]", "[čc]e[šs]tina", "anglick[yýáaé]", "sloven[čc]ina", "hrvatski", "srpski", "engleski",
+	"русский", "русские", "английский", "английские", "українська", "английски", "български", "magyar", "angol", "ελληνικ[άα]", "αγγλικ[άα]",
+}, "|") + `)`
+
+var labelAnswers = regexp.MustCompile(`(?i)[:：]\s*` + everydayAnswers + answerTail)
 
 // creditByPhrases already hold their "by": a name follows without a colon.
 var creditByPhrases = []string{
@@ -43,7 +74,8 @@ var creditByPhrases = []string{
 	"oversat af", "tekstet af", "undertekster af", "oversatt av", "tekstet av", "undertekster av", "översatt av", "undertexter av", "undertextad av",
 	"suomentanut", "tłumaczenie i napisy", "napisy stworzone przez", "tłumaczył", "tłumaczyła", "přeložil", "přeložila", "preložil", "preložila",
 	"preveo", "prevela", "titlove preveo", "titlove prevela", "субтитры сделал", "субтитры создал", "субтитры подготовил", "субтитры от", "превод от",
-	"çeviri ve senkron", "phụ đề bởi", "dịch bởi", "diterjemahkan oleh", "alih bahasa oleh",
+	"çeviri ve senkron", "çeviren", "altyazı çevirmeni", "alt yazı çevirmeni",
+	"napisy pobrane z", "legendas baixadas de", "sous-titres téléchargés sur", "субтитры подготовлены командой", "phụ đề bởi", "dịch bởi", "diterjemahkan oleh", "alih bahasa oleh",
 }
 
 const foreignCreditReason = "translator credit"
@@ -78,11 +110,12 @@ const foreignTail = `(\.{2,}|…|\d\.)?[\s)\]"'»”*~♪♫=_#-]*$`
 
 func foreignCreditRules() []rule {
 	labels := creditAlt(creditLabels)
-	label := labels + `(\s*(&|/|,|\+|and|et|e|y|i|und|en|och|og|ve|и)\s*` + labels + `)?\s*[:：]\s*` + properName
+	label := labels + `(\s*(&|/|,|\+|and|et|e|y|i|und|en|och|og|ve|и)\s*` + creditAlt(append(append([]string{}, creditLabels...), secondLabels...)) + `)?\s*[:：]\s*` + properName
 	return []rule{
 		// one label or several in a row ("Traduction : A  Synchro : B")
-		r(`^[\s\pP\pS]*`+label+`(\s`+label+`){0,3}`+foreignTail, foreignCreditReason, creditLits(creditLabels)...),
-		r(`^[\s\pP\pS]*`+creditAlt(creditByPhrases)+`\s*[:：]?\s+`+properName+foreignTail, foreignCreditReason, creditLits(creditByPhrases)...),
+		r(`^[\s\pP\pS]*`+label+`(\s`+label+`){0,3}`+foreignTail, foreignCreditReason, creditLits(creditLabels)...).vetoes(labelAnswers),
+		r(`^[\s\pP\pS]*`+creditAlt(creditByPhrases)+`\s*[:：]?\s+`+properName+foreignTail, foreignCreditReason, creditLits(creditByPhrases)...).
+			vetoes(regexp.MustCompile(`(?i)^[\s\pP\pS]*` + creditAlt(creditByPhrases) + `\s*[:：]?\s+` + everydayAnswers + answerTail)),
 	}
 }
 

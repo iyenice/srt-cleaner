@@ -167,7 +167,7 @@ func (a *app) build() error {
 		logo, _ = walk.NewBitmapFromImageForDPI(img, 96)
 	}
 	if logo == nil {
-		logo, _ = walk.NewBitmap(walk.Size{Width: 1, Height: 1})
+		logo, _ = walk.NewBitmapForDPI(walk.Size{Width: 1, Height: 1}, 96)
 	}
 	bold := Font{Family: "Segoe UI", PointSize: 10, Bold: true}
 	section := Font{Family: "Segoe UI", PointSize: 10, Bold: true}
@@ -378,6 +378,10 @@ func (a *app) build() error {
 	if a.s.Maximized {
 		win.ShowWindow(a.mw.Handle(), win.SW_MAXIMIZE)
 	}
+	if a.s.Note != "" {
+		a.setStatus(a.s.Note)
+		a.summary.SetText(a.s.Note)
+	}
 	a.logTE.SetMaxLength(0x7FFFFFFE) // default edit limit is 32K characters
 	a.mw.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
 		if a.busy {
@@ -416,21 +420,35 @@ func cleanPath(p string) string {
 	return p
 }
 
-func (a *app) addRoot(p string) bool {
-	p = cleanPath(p)
-	if p == "" {
-		return false
-	}
+func (a *app) addRoot(p string) bool { return a.addRoots([]string{p}) > 0 }
+
+// addRoots adds folders or files that are not in the list yet and returns how
+// many. The list is saved once, not for every file of a large selection.
+func (a *app) addRoots(paths []string) int {
+	have := map[string]bool{}
 	for _, r := range a.s.Roots {
-		if strings.EqualFold(r, p) {
-			return false
+		have[strings.ToLower(r)] = true
+	}
+	n := 0
+	for _, p := range paths {
+		if p = cleanPath(p); p == "" {
+			continue
+		}
+		if full, err := filepath.Abs(p); err == nil && !filepath.IsAbs(p) {
+			p = full // "films" must mean the same folder at the next start
+		}
+		if k := strings.ToLower(p); !have[k] {
+			have[k] = true
+			a.s.Roots = append(a.s.Roots, p)
+			n++
 		}
 	}
-	a.s.Roots = append(a.s.Roots, p)
-	a.refreshRoots()
-	a.s.save()
-	a.invalidatePreview()
-	return true
+	if n > 0 {
+		a.refreshRoots()
+		a.s.save()
+		a.invalidatePreview()
+	}
+	return n
 }
 
 // rootsModel is a bounds-checked list model: walk asks for items at stale
@@ -501,17 +519,13 @@ func (a *app) onDrop(files []string) {
 	if a.busy {
 		return
 	}
-	n := 0
+	var ok []string
 	for _, f := range files {
-		st, err := os.Stat(f)
-		if err != nil {
-			continue
-		}
-		if (st.IsDir() || isSubtitle(f)) && a.addRoot(f) {
-			n++
+		if st, err := os.Stat(f); err == nil && (st.IsDir() || isSubtitle(f)) {
+			ok = append(ok, f)
 		}
 	}
-	a.setStatus(fmt.Sprintf("Added %d item(s) by drag and drop.", n))
+	a.setStatus(fmt.Sprintf("Added %d item(s) by drag and drop.", a.addRoots(ok)))
 }
 
 func (a *app) addFolder() {
@@ -527,9 +541,7 @@ func (a *app) addFolder() {
 func (a *app) addFiles() {
 	dlg := walk.FileDialog{Title: "Choose subtitle files", Filter: subFilter}
 	if ok, _ := dlg.ShowOpenMultiple(a.mw); ok {
-		for _, f := range dlg.FilePaths {
-			a.addRoot(f)
-		}
+		a.addRoots(dlg.FilePaths)
 	}
 }
 
@@ -561,6 +573,9 @@ func (a *app) addTyped() {
 			}
 		}
 		a.mw.Synchronize(func() {
+			if a.busy {
+				return // a scan was started meanwhile: the path stays in the box
+			}
 			if err != nil {
 				a.setStatus("Folder not reachable: " + p + " — " + friendlyNetErr(err))
 				return
@@ -1292,7 +1307,7 @@ func (a *app) browseNetwork(server string) {
 		servers                         = append([]string{}, a.s.Servers...)
 	)
 	depth := func(p string) int { return len(strings.Split(strings.Trim(p, `\`), `\`)) } // 1 = server
-	var load func(path string)
+	var load func(path string)                                                           // it calls itself after a login
 	load = func(path string) {
 		if loading {
 			return

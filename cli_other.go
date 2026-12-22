@@ -25,7 +25,7 @@ func main() {
 		os.Exit(1)
 	}
 	customRules.Store(ur)
-	files, hidden, errs := Collect(roots, true, nil)
+	files, hidden, errs := collect(roots, true, nil, nil, nil, nil)
 	for _, h := range hidden {
 		fmt.Println("  HIDDEN ", h)
 	}

@@ -53,6 +53,13 @@ var (
 	creditVeto = regexp.MustCompile(`(?i)\bby\s*:?\s*(the|a|an|my|your|his|her|our|their|its|this|that|these|those|whom|who|what|which|me|him|us|them|you|it|then|now|tomorrow|tonight|today|noon|midnight|morning|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday|way|god|hand|accident|mistake|far|myself|yourself|himself|herself|ourselves|themselves|one|two|three|ten|hundreds|thousands|car|train|plane|bus|boat|phone|email|mail|force|law|chance|default|design|heart|name)\b|\?\s*$|\b(is|are|was|were|will|would|can|could|should|must|has|have|had|isn't|aren't|wasn't|don't|didn't|won't|that's|it's|he's|she's|there's|who's|what's|i'm|you're|we're|they're)\b`)
 )
 
+// workVeto adds: "translated by monks" is more likely the middle of a sentence
+// that runs over several cues than a credit, which starts with a capital.
+var workVeto = regexp.MustCompile(creditVeto.String() + `|^(?-i:translat|transcri|tim(ed|ing)\b|correct|ripped|encoded|re-?encoded|proofread)[^@\d]*\bby\s*:?\s*(?-i:\p{Ll}+)\s*$`)
+
+// ownSite: "downloaded from the company site, www.…" is somebody talking.
+var ownSite = regexp.MustCompile(`(?i)\bfrom\s+(the|a|an|my|your|his|her|our|their|this|that|some)\b`)
+
 // talk: somebody is speaking about the site or the telegram, so it is no advert.
 var talk = regexp.MustCompile(`(?i)\?\W*$|\b(i|i'm|me|my|he|she|his|her|we|was|were|did|does|said|says|sent|had|sir|is\s+it|it's|that's)\b`)
 
@@ -73,25 +80,30 @@ const (
 	workCredit = workCreditVerb + `\s+by\s*:?\s*(` + properName + `|[^\s,.!?:：]{3,40})`
 )
 
+// subtitleSites: names that mean nothing but a subtitle site or group.
+const subtitleSites = `\bsubdivx\b|\bargenteam\s*\.\s*net\b|\blegendas\s*\.\s*tv\b|\bsubspedia\b|\bsubcentral\b|\bnapiprojekt\b|\bnotabenoid\b|\b(tv|movie)subtitles\s*\.\s*(net|org)\b|\byify-?subtitles\b|\bsubtitlecat\b|\bsubf2m\b|\bdownsub\s*\.\s*com\b|\bsous-titres\s*\.\s*eu\b`
+
 // promoRules: a cue matching any of these is an injected advert or a credit
 // line. Weak phrases need a link (need) or a name (veto), so dialogue such as
 // "I downloaded from the server" or "Encoded by the Enigma machine" is kept.
 var promoRules = append([]rule{
 	// release-group / site injections
-	r(`^\W*((sub(title)?s?|file|movie)\s+)?downloaded\s+from\b`, "\"downloaded from\" promo", "downloaded").needs(linkish),
-	r(`\bofficial\b.{0,30}\bsite\s*:`, "\"official … site\" promo", "official").needs(linkish),
+	r(`^\W*((sub(title)?s?|file|movie)\s+)?downloaded\s+from\b`, "\"downloaded from\" promo", "downloaded").needs(linkish).vetoes(ownSite),
+	r(`\bofficial\b.{0,20}\b(movies?|films?|series|tv|subtitles?|torrents?|yify|yts|rarbg)\b.{0,15}\bsite\s*:`, "\"official … site\" promo", "official").needs(linkish),
 	r(`\byts\s*\.\s*(bz|gg|mx|lt|am|ag|rs|pm|do|lol|ltd)\b`, "YTS site", "yts"),
 	r(`\byts\s*movies\b|\byify\b`, "YIFY/YTS", "yts", "yify").vetoes(talk),
 	r(`\brarbg\b`, "RARBG", "rarbg").vetoes(talk),
-	r(`\bopen-?subtitles\b|open\s+subtitles\s*\.\s*(org|com)|\bsubscene\b|\baddic7ed\b|\bpodnapisi\b|subtitles\s*\.\s*org|\bcenflix\b|\bmy-subs\b|getdirectlink|\bhdmovie8\b|\bexplosiveskull\b|\bpsarips\b|titlovi\s*\.\s*com|\bosdb\.link\b|\b(turkce)?altyazi\s*\.\s*(org|net|com)\b|\bplanetdp\s*\.\s*org\b|\bdivxplanet\s*\.\s*com\b`, "subtitle/movie site",
-		"open", "subscene", "addic7ed", "podnapisi", "subtitles", "cenflix", "my-subs", "getdirectlink", "hdmovie8", "explosiveskull", "psarips", "titlovi", "osdb", "altyazi", "planetdp", "divxplanet"),
+	r(`\bopen-?subtitles\b|open\s+subtitles\s*\.\s*(org|com)|\bsubscene\b|\baddic7ed\b|\bpodnapisi\b|subtitles\s*\.\s*org|\bcenflix\b|\bmy-subs\b|getdirectlink|\bhdmovie8\b|\bexplosiveskull\b|\bpsarips\b|titlovi\s*\.\s*com|\bosdb\.link\b|\b(turkce)?altyazi\s*\.\s*(org|net|com)\b|\bplanetdp\s*\.\s*org\b|\bdivxplanet\s*\.\s*com\b|`+subtitleSites, "subtitle/movie site",
+		"open", "subscene", "addic7ed", "podnapisi", "subtitles", "cenflix", "my-subs", "getdirectlink", "hdmovie8", "explosiveskull", "psarips", "titlovi", "osdb", "altyazi", "planetdp", "divxplanet",
+		"subdivx", "argenteam", "legendas", "subspedia", "subcentral", "napiprojekt", "notabenoid", "tvsubtitles", "moviesubtitles", "subtitlecat", "subf2m", "downsub", "sous-titres"),
 	r(`remove\s+all\s+ads|opt\s+out\s+of\s+all\s+ads|^\W*advertise\s+your\s+(product|brand|business)|support\s+us\s+and\s+become\s+(a\s+)?vip|become\s+a?\s*vip\s+member`, "advert", "ads", "advertise", "vip").needs(linkish),
 	r(`watch\s+(movies|films)\s+(and\s+tv\s+shows\s+)?online|free\s+online\s+movies|want\s+more\s+fun\s+like\b.*\bmovie|free\s+warez|best\s+(movie|subtitle)s?\s+site`, "advert", "watch", "online", "want", "warez", "best").needs(linkish),
-	r(`\b(use|enter)\s+promo\s*code\s+\S|promo\s*code\s*:\s*\S`, promoCodeReason, "promo").vetoes(spoken),
+	r(`\b(use|enter)\s+promo\s*code\s+\S|promo\s*code\s*:\s*\S`, promoCodeReason, "promo").needs(linkish).vetoes(spoken),
 	r(`\b(use|with|enter)\s+(the\s+)?(free|promo|bonus|discount)?\s*code:?\s+["'“]?(?-i:[A-Z0-9]{4,})\b`, "advert code", "code").needs(linkish).vetoes(spoken),
-	r(`\b1xbet\b|\bbet365\b|\bmelbet\b`, "betting advert", "1xbet", "bet365", "melbet"),
+	r(`\b1xbet\b|\bmelbet\b|\bbetwinner\d*\b|\bmostbet\b`, "betting advert", "1xbet", "melbet", "betwinner", "mostbet"),
+	r(`\bbet365\b`, "betting advert", "bet365").needs(linkish), // people in films do say this name
 	r(`\bt\.me/|\btelegram\b.{0,40}(@\w|https?://|\bwww\.)|\btelegram\s*:\s*@`, "telegram link", "t.me/", "telegram"),
-	r(`\btelegram\s+(channel|group|kanal)|\bkanal\w*\s+(na\s+)?telegram`, "telegram channel", "telegram").vetoes(talk),
+	r(`\btelegram\s+(channel|group|kanal)|\bkanal\w*\s+(na\s+)?telegram|@\w+\s+(on|en|auf|su|na|no)\s+telegram\b`, "telegram channel", "telegram").vetoes(talk),
 	// streaming-service info cards ("More information at www.wannatalkaboutit.com"), in any language
 	r(`wannatalkaboutit\s*\.\s*com`, infoCardReason, "wannatalkaboutit"),
 	r(`(\bmore|\bm[áa]s|\bmais|\bplus\s+d['’]\s*|\bweitere|\bmehr|\bmaggiori|\bulteriori|\bmeer|\bmere?|\bwi[ęe]cej|\bv[íi]ce|\bdaha\s+fazla)\s*(info|bilgi)\S*\s.{0,40}(https?://|\bwww\.|\.(com|org|net)\b)`, moreInfoReason, "info", "bilgi"),
@@ -100,8 +112,8 @@ var promoRules = append([]rule{
 	r(`^\W*(english\s+)?(subtitles?\s+(translations?|production)|subtitles?|captions?|closed\s+captions?|captioning)(\s+(and|&|/)\s+\w+)?\s+by\b\s*:?`, "credit line", "by").vetoes(creditVeto),
 	// translator/encoder credits use everyday words ("subs by Norway, sir"), so
 	// only at the start or end of a file, and only with a name and nothing else
-	r(`^\W*`+workCredit+`([\s\-–—,.&|/]+`+workCredit+`){0,3}`+foreignTail, weakCreditReason, "by").vetoes(creditVeto),
-	r(`^\W*(english\s+)?(subtitles|subs|srt|captions|closed\s+captions?|captioning|sync(ed)?|re-?sync(ed)?|ripped|encoded)\s*:\s*`+properName+foreignTail, creditLabel, "subtitles", "subs", "srt", "caption", "sync", "ripped", "encoded").vetoes(labelAnswer),
+	r(`^\W*`+workCredit+`([\s\-–—,.&|/]+`+workCredit+`){0,3}`+foreignTail, weakCreditReason, "by").vetoes(workVeto),
+	r(`^\W*(english\s+)?(subtitles|subs|srt|captions|closed\s+captions?|captioning|sync(ed)?|re-?sync(ed)?)\s*:\s*`+properName+foreignTail, creditLabel, "subtitles", "subs", "srt", "caption", "sync").vetoes(labelAnswer),
 	// one word in small letters is a nickname, unless it is an answer
 	r(`^\W*(english\s+)?(subtitles|subs|captions|closed\s+captions?)\s*:\s*[\p{L}\d_-]{3,40}`+foreignTail, creditLabel, "subtitles", "subs", "caption").vetoes(labelAnswer),
 	r(`captioned\s+by\s+(the\s+national|visual\s+data|vitac)|caption(s|ing)?\s+by\s+(vitac?|cci|ncsi)\b|caption(s|ing)\s+(made\s+possible|provided|paid\s+for|sponsored)\s+by\b|media\s+access\s+group\s+at\s+wgbh|beta\s+version\s+softsub`, "captioning credit", "caption", "media", "softsub"),
@@ -114,14 +126,12 @@ var suspectRules = append([]rule{
 		".com", ".net", ".org", ".io", ".info", ".club", ".site", ".online", ".live", ".vip", ".app", ".cc", ".ws", ".xyz", ".gov", ".tv", ".bz", ".gg", ".mx"),
 	r(`^\W*(subtitles?|subs?|captions?)\b.{0,20}\bby\b`, "possible credit", "by"),
 	r(`^\W*`+workCreditVerb+`\s+by\b`, "possible credit", "by").vetoes(creditVeto),
-	r(`^\W*(english\s+)?(subtitles|subs|captions|closed\s+captions?)\s*:\s*\S`, "possible credit", "subtitles", "subs", "caption"),
+	r(`^\W*(english\s+)?(subtitles|subs|captions|closed\s+captions?|ripped|encoded)\s*:\s*\S`, "possible credit", "subtitles", "subs", "caption", "ripped", "encoded"),
 	r(`\byts\b|\byify\b|\brarbg\b`, "names a movie site", "yts", "yify", "rarbg"),
 	r(`\btelegram\s+(channel|group|kanal)`, "names a telegram channel", "telegram"),
 }, foreignSuspectRules()...)
 
 var (
-	tagRe   = regexp.MustCompile(`<[^>]*>|\{[^}]*\}`)
-	spaceRe = regexp.MustCompile(`\s+`)
 	// Go's (?i) does not fold the Turkish İ and ı to i, so "BİLGİ" would not match "bilgi"
 	turkishI = strings.NewReplacer("İ", "I", "ı", "i")
 	tagSpace = strings.NewReplacer(`\N`, " ", `\n`, " ", `\h`, " ", "|", " ", "\x00", "")

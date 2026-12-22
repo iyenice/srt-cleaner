@@ -78,7 +78,6 @@ var (
 	errBinary     = errors.New("contains binary data (not a text subtitle)")
 	microDVDLine  = regexp.MustCompile(`^\{(\d+)\}\{(\d*)\}`)
 	assDialogue   = regexp.MustCompile(`(?i)^\s*dialogue\s*:`)
-	blankLineSep  = regexp.MustCompile(`\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*`)
 	digitsOnly    = regexp.MustCompile(`^\s*\d+\s*$`)
 	timingArrow   = regexp.MustCompile(`\d[^\d\n]{0,4}-->[^\d\n]{0,4}\d`) // spaces of any kind around the arrow
 	srtTimeLeft   = regexp.MustCompile(`^\s*([0-9:.,]+)\s*-->`)
@@ -403,17 +402,8 @@ func (d *Doc) attachToLastCue(lines []string, end int) bool {
 	return true
 }
 
-// splitBlocks splits at blank lines. It does the same as
-// blankLineSep.Split(s, -1) (checked in the tests), in one pass.
-func splitBlocks(s string) []string {
-	var out []string
-	for _, sp := range splitBlockSpans(s) {
-		out = append(out, s[sp[0]:sp[1]])
-	}
-	return out
-}
-
-// splitBlockSpans returns the byte ranges of the blocks between blank lines.
+// splitBlockSpans returns the byte ranges of the blocks between blank lines,
+// split where blankLineSep would (checked in the tests), in one pass.
 func splitBlockSpans(s string) [][2]int {
 	if s == "" {
 		return [][2]int{{0, 0}}

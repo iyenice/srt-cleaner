@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 )
 
-const appVersion = "1.2.0"
+const appVersion = "1.2.1"
 
 // Settings are remembered between runs in settings.json next to the exe.
 type Settings struct {
@@ -22,6 +24,9 @@ type Settings struct {
 	W          int      `json:"width"`
 	H          int      `json:"height"`
 	Maximized  bool     `json:"maximized"`
+
+	Note   string `json:"-"` // shown at the start when the file could not be used
+	unread error  // the file is there but could not be read: never overwrite it
 }
 
 func defaultSettings() *Settings {
@@ -78,14 +83,24 @@ func loadSettings() *Settings {
 	for i, p := range candidates {
 		b, err := os.ReadFile(p)
 		if err != nil {
+			if i == 0 && !errors.Is(err, os.ErrNotExist) {
+				// locked or no access: use the defaults, but never save them over it
+				s := defaultSettings()
+				s.unread = err
+				s.Note = "settings.json could not be read, so your folder list is not shown and will not be changed: " + err.Error()
+				return s
+			}
 			continue
 		}
+		text, _, _ := decode(b) // Notepad may have saved it with a byte-order mark
 		s := defaultSettings()
-		if json.Unmarshal(b, s) != nil {
+		if json.Unmarshal([]byte(text), s) != nil {
+			s = defaultSettings()
 			if i == 0 {
 				os.Rename(p, p+".damaged") // a typing slip must not cost the folder list
+				s.Note = "settings.json was damaged and is kept as settings.json.damaged. The folder list starts empty."
 			}
-			return defaultSettings()
+			return s
 		}
 		if i > 0 {
 			s.Roots = nil
@@ -98,6 +113,9 @@ func loadSettings() *Settings {
 // save writes settings.json through a temp file, so a crash or a second
 // writer never leaves a half-written file behind.
 func (s *Settings) save() error {
+	if s.unread != nil {
+		return fmt.Errorf("settings.json could not be read at the start and is left alone: %w", s.unread)
+	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err

@@ -67,14 +67,10 @@ func (p *listProgress) done(files int) {
 	}
 }
 
-// Collect lists subtitle files under the given folders/files.
+// collect lists subtitle files under the given folders/files.
 // Hidden/system files and folders, and macOS "._name" leftovers, are not
 // scanned (Explorer doesn't show them either); they are returned in hidden.
-func Collect(roots []string, recursive bool, cancel func() bool) (files, hidden []string, errs []error) {
-	return collect(roots, recursive, cancel, nil, nil, nil)
-}
-
-// collect also reports progress, and puts the size and modified time of every
+// It reports progress, and puts the size and modified time of every
 // file into stamps; the folder listing holds them, so this costs no extra
 // request to the NAS. skip names folders to leave out. All may be nil.
 func collect(roots []string, recursive bool, cancel func() bool, prog *listProgress, stamps map[string]stamp, skip *skipList) (files, hidden []string, errs []error) {

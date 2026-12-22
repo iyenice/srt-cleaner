@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.1 (2026-12-22)
+
+Dialogue that was removed and is now kept
+- Anywhere in a film: "I lost two hundred quid on Bet365.", "Downloaded from the company site, www…", "Official government site: www…".
+- At the start or end: a credit label in another language with an everyday answer or a language ("Çeviri: Hayır", "Altyazı: Türkçe", "Untertitel: Deutsch"), spoken promo codes, "Encoded: Eyes Only", and sentences that run over several cues ("translated by monks"). Those that may still be an advert are check rows.
+
+Finds more
+- Turkish, French, Danish, Swedish, Portuguese, Greek and Croatian credits that were missed ("Çeviri ve Düzenleme: X", "Altyazı çevirmeni: X", "Çeviren" with the name on the next line).
+- More subtitle sites (Subdivx, Legendas.tv, Subspedia, SubCentral, NapiProjekt and others) and "Join @x on Telegram".
+- On the 286-line test set: 97 of 110 adverts removed (was 74), no dialogue line removed. The set was known when these rules were written, so this is not an independent score. On 31,338 real cues, all judged as if they stood at the start of a film, only the 20 real promo cues matched.
+
+Fixed
+- `settings.json` saved by Notepad with a byte-order mark or as UTF-16 is read; before, the folder list was lost.
+- A `settings.json` that is locked or cannot be read is never overwritten with the defaults, and a damaged one is reported in the window.
+- Adding many files at once saves the list once instead of once per file.
+- A typed relative path is stored as a full path.
+
+All files are read once more after this update, because the detection changed.
+
 ## 1.2.0 (2026-12-22)
 
 New

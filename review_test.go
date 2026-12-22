@@ -110,6 +110,18 @@ func plainTextRegex(s string) string {
 	return strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
 }
 
+var tagRe, spaceRe = regexp.MustCompile(`<[^>]*>|\{[^}]*\}`), regexp.MustCompile(`\s+`)
+
+var blankLineSep = regexp.MustCompile(`\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*`)
+
+func splitBlocks(s string) []string {
+	var out []string
+	for _, sp := range splitBlockSpans(s) {
+		out = append(out, s[sp[0]:sp[1]])
+	}
+	return out
+}
+
 func checkFastPaths(t *testing.T, s string) {
 	if a, b := plainText(s), plainTextRegex(s); a != b {
 		t.Fatalf("plainText(%q) = %q, regex version %q", s, a, b)

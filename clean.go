@@ -207,7 +207,7 @@ var (
 	lineBreaks   = strings.NewReplacer(`\N`, "\n", `\n`, "\n", "|", "\n", "\r", "\n")
 	dialogueDash = regexp.MustCompile(`^[-–—]\s*[\p{L}¿¡]`)
 	// adverts talk about subtitles; people in films hardly ever do
-	aboutSubtitles = regexp.MustCompile(`(?i)\bsubtitles?\b|altyaz|\bvip\s+member`)
+	aboutSubtitles = regexp.MustCompile(`(?i)\bsubtitles?\b|altyaz|\bvip\s+member|(iyi|İyi)\s+seyirler\b|\benjoy\s+(the|your)\s+(movie|film|show|episode)\b`)
 	namesNobody    = regexp.MustCompile(`(?i)(\bby|[:：])$`)
 	sentenceEnd    = regexp.MustCompile(`[.?!…]["'”»]?$`)
 )

@@ -61,6 +61,7 @@ Rules live in [`rules.go`](rules.go); the tests lock in every case.
 | Kind | Example | Result |
 |---|---|---|
 | Site names, betting | `YTS.BZ`, `OpenSubtitles`, `1xBet` | promo anywhere |
+| Promo codes, Bet365 | `Use promo code X at www.…` | promo only with a link; otherwise a check row, because people in films say this too |
 | Advert phrases, "downloaded from", Telegram | `Downloaded from YTS.BZ` | promo only with a link or known site in the cue, otherwise a check row |
 | Subtitle/caption credit with "by" and a name | `Subtitles by X`, `Captions by VITAC` | promo anywhere; "Subtitles by the way" is kept |
 | Translator/encoder credit | `Translated by X`, `Ripped by X` | promo in the first 10 cues or the last 10%; check row mid-film |

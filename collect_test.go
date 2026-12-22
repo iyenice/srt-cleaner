@@ -59,3 +59,8 @@ func TestListingMessage(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// Collect is collect without its extras.
+func Collect(roots []string, recursive bool, cancel func() bool) (files, hidden []string, errs []error) {
+	return collect(roots, recursive, cancel, nil, nil, nil)
+}
