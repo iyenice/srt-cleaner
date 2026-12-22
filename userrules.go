@@ -101,7 +101,7 @@ func readUserRules() (*UserRules, error) {
 	return parseUserRules(s), nil
 }
 
-// readRulesText returns rules.txt as text. Notepad may have saved it as UTF-16.
+// readRulesText returns rules.txt as text. Notepad may have saved it as UTF-16 or ANSI.
 func readRulesText() (string, error) {
 	b, err := os.ReadFile(rulesPath())
 	if os.IsNotExist(err) {
@@ -110,8 +110,8 @@ func readRulesText() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s, _, _ := decode(b)
-	return s, nil
+	s, enc, _ := decode(b)
+	return readable(enc, s), nil // Notepad's "ANSI" holds Turkish letters as single bytes
 }
 
 // match reports what the custom rules say about already-plain cue text.

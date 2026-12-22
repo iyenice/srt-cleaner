@@ -400,16 +400,11 @@ func swapIn(source, target string, was, out []byte, st os.FileInfo, before func(
 	if _, err := os.Lstat(old); err == nil {
 		return nil, fmt.Errorf("%w: %s is left over from an interrupted save; check it, then delete it", errUnsafe, filepath.Base(old))
 	}
-	defer useName(target)()
-	if err := clearUnfinished(target, tmp); err != nil {
+	done, err := writeTemp(tmp, out, st.Mode().Perm())
+	if err != nil {
 		return nil, err
 	}
-	if err := writeSynced(tmp, out, st.Mode().Perm()); err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			os.Remove(tmp)
-		}
-		return nil, err
-	}
+	defer done()
 	fail := func(err error) (os.FileInfo, error) {
 		os.Remove(tmp)
 		return nil, err
@@ -468,50 +463,65 @@ func sideNames(target string) (tmp, old string) {
 	return dir + name + ".srtclean-tmp", dir + name + ".srtclean-old"
 }
 
-// inUse counts the saves that are running, by file name: with several at a
-// time, a temp file may belong to another one (the same file can be in the
-// list as Z:\… and as \\server\…).
-var inUse = struct {
+// ownTemps are the temp files of the saves that are running now. The same file
+// can be in the list twice (as Z:\… and as \\server\…), so a temp file that is
+// found is compared by what it is, not by its path.
+var ownTemps = struct {
 	sync.Mutex
-	n map[string]int
-}{n: map[string]int{}}
+	files map[string]os.FileInfo
+}{files: map[string]os.FileInfo{}}
 
-// useName marks a target as being saved until the returned func is called.
-func useName(target string) func() {
-	k := strings.ToLower(filepath.Base(target))
-	inUse.Lock()
-	inUse.n[k]++
-	inUse.Unlock()
-	return func() {
-		inUse.Lock()
-		if inUse.n[k]--; inUse.n[k] == 0 {
-			delete(inUse.n, k)
-		}
-		inUse.Unlock()
+// writeTemp creates tmp, fills it and flushes it to disk. The returned func is
+// called when the save is over. An unfinished copy that a crash left behind is
+// replaced: writeTemp is only used while the file that was read is in place and
+// no -old file exists, so such a copy is worth nothing.
+func writeTemp(tmp string, b []byte, perm os.FileMode) (done func(), err error) {
+	f, err := createTemp(tmp, perm)
+	if err != nil {
+		return nil, err
 	}
+	done = func() {
+		ownTemps.Lock()
+		delete(ownTemps.files, tmp)
+		ownTemps.Unlock()
+	}
+	if err := fillSynced(f, b, perm); err != nil {
+		os.Remove(tmp)
+		done()
+		return nil, err
+	}
+	return done, nil
 }
 
-// clearUnfinished removes the temp file that a crash left behind. It is only
-// called while the file that was read is in place and no -old file exists: then
-// the temp file is just an unfinished copy.
-func clearUnfinished(target, tmp string) error {
-	st, err := os.Lstat(tmp)
+func createTemp(tmp string, perm os.FileMode) (*os.File, error) {
+	// one at a time: between looking and creating, no other save may come in
+	ownTemps.Lock()
+	defer ownTemps.Unlock()
+	if st, err := os.Lstat(tmp); err == nil {
+		if !st.Mode().IsRegular() {
+			return nil, fmt.Errorf("%w: %s exists and is not a plain file", errUnsafe, filepath.Base(tmp))
+		}
+		for _, own := range ownTemps.files {
+			if os.SameFile(own, st) {
+				return nil, fmt.Errorf("this file is being saved already (is its folder in the list twice?): %s", filepath.Base(tmp))
+			}
+		}
+		if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("cannot remove %s, left over from an interrupted save: %w", filepath.Base(tmp), err)
+		}
+	}
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm|0o200)
 	if err != nil {
-		return nil // nothing there; if it cannot be read, writing it fails next
+		return nil, err
 	}
-	inUse.Lock()
-	busy := inUse.n[strings.ToLower(filepath.Base(target))] > 1
-	inUse.Unlock()
-	if busy {
-		return fmt.Errorf("%s is being saved already, try again", filepath.Base(target))
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return nil, err
 	}
-	if !st.Mode().IsRegular() {
-		return fmt.Errorf("%w: %s exists and is not a plain file", errUnsafe, filepath.Base(tmp))
-	}
-	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("cannot remove %s, left over from an interrupted save: %w", filepath.Base(tmp), err)
-	}
-	return nil
+	ownTemps.files[tmp] = st
+	return f, nil
 }
 
 // verify is verifyRebuild; a variable so a test can prove that a save really
@@ -579,17 +589,11 @@ func writeBackup(path string, b []byte) error {
 		bak = fmt.Sprintf("%s.%d.bak", path, n)
 	}
 	tmp, _ := sideNames(bak)
-	defer useName(bak)()
-	if err := clearUnfinished(bak, tmp); err != nil {
-		return err
+	done, err := writeTemp(tmp, b, 0o644)
+	if err != nil {
+		return fmt.Errorf("backup failed, file not changed: %w", err)
 	}
-	if err := writeSynced(tmp, b, 0o644); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%w: %s is left over from an interrupted save; check it, then delete it", errUnsafe, filepath.Base(tmp))
-		}
-		os.Remove(tmp)
-		return fmt.Errorf("backup failed, file not changed: %v", err)
-	}
+	defer done()
 	if err := os.Rename(tmp, bak); err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("backup failed, file not changed: %v", err)
@@ -615,14 +619,19 @@ func writeAtomic(p string, b []byte) error {
 	return err
 }
 
-// writeSynced creates p (it must not exist yet) and flushes it to disk before
-// it is swapped in, so a power cut cannot leave an empty file in place of the
-// subtitle. perm is the original's permission bits.
+// writeSynced creates p (it must not exist yet) and flushes it to disk.
 func writeSynced(p string, b []byte, perm os.FileMode) error {
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm|0o200)
 	if err != nil {
 		return err
 	}
+	return fillSynced(f, b, perm)
+}
+
+// fillSynced writes b to a new file, flushes it to disk and closes it, before
+// it is swapped in, so a power cut cannot leave an empty file in place of the
+// subtitle. perm is the original's permission bits.
+func fillSynced(f *os.File, b []byte, perm os.FileMode) error {
 	if _, err := f.Write(b); err != nil {
 		f.Close()
 		return err
@@ -635,7 +644,7 @@ func writeSynced(p string, b []byte, perm os.FileMode) error {
 		return err
 	}
 	// keep the original's permission bits (not narrowed by the umask)
-	return os.Chmod(p, perm|0o200)
+	return os.Chmod(f.Name(), perm|0o200)
 }
 
 // replaceFile swaps the cleaned temp file in. Some SMB shares refuse

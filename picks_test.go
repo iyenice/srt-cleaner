@@ -53,20 +53,75 @@ func TestTempNextToOldStays(t *testing.T) {
 func TestTempOfARunningSaveStays(t *testing.T) {
 	p, fr := scanned(t, "l.srt", promoSRT)
 	tmp, _ := sideNames(p)
-	os.WriteFile(tmp, []byte("T"), 0o644)
-	free := useName(p)
+	done, err := writeTemp(tmp, []byte("T"), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := CleanFile(fr, CleanOptions{Overwrite: true}); err == nil || finalErr(err) {
 		t.Errorf("want an error to retry, got %v", err)
 	}
 	if readAll(t, tmp) != "T" || readAll(t, p) != promoSRT {
 		t.Error("something changed")
 	}
-	free()
+	done()
 	if _, err := CleanFile(fr, CleanOptions{Overwrite: true}); err != nil {
 		t.Error(err)
 	}
-	if len(inUse.n) != 0 {
-		t.Error("names left:", inUse.n)
+	if len(ownTemps.files) != 0 {
+		t.Error("left:", ownTemps.files)
+	}
+}
+
+// After a crash: many folders with a subtitle of the same name ("English.srt"),
+// each with an unfinished copy, saved at the same time.
+func TestSameNameInManyFoldersAfterACrash(t *testing.T) {
+	dir := t.TempDir()
+	var files []*FileReport
+	for i := 0; i < 40; i++ {
+		sub := filepath.Join(dir, fmt.Sprint(i), "Subs")
+		os.MkdirAll(sub, 0o755)
+		p := filepath.Join(sub, "English.srt")
+		os.WriteFile(p, []byte(promoSRT), 0o644)
+		tmp, _ := sideNames(p)
+		os.WriteFile(tmp, []byte("half"), 0o644)
+		tmp, _ = sideNames(p + ".bak")
+		os.WriteFile(tmp, []byte("half"), 0o644)
+		files = append(files, ScanFile(p))
+	}
+	cleanFiles(files, 4, func(fr *FileReport) (int, error) {
+		return CleanFile(fr, CleanOptions{Overwrite: true, Backup: true})
+	}, nil, func(i int, r cleaned) {
+		if r.err != nil {
+			t.Error(i, r.err)
+		} else if readAll(t, files[i].Path+".bak") != promoSRT || strings.Contains(readAll(t, files[i].Path), "YTS") {
+			t.Error(i, "backup or result is wrong")
+		}
+	})
+	if left, _ := filepath.Glob(filepath.Join(dir, "*", "*", "*srtclean*")); len(left) != 0 || len(ownTemps.files) != 0 {
+		t.Error("left over:", left, ownTemps.files)
+	}
+}
+
+// Notepad's "ANSI": a keep rule must protect, and folder names must stay right.
+func TestRulesAndSettingsSavedAsANSI(t *testing.T) {
+	withRulesDir(t)
+	os.WriteFile(rulesPath(), in8(t, &cp1254, "keep: Çeviren: Işıl Şen\r\n"), 0o644)
+	ur, err := readUserRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _, ok := ur.match("ÇEVİREN: IŞIL ŞEN"); !ok || v != Keep {
+		t.Errorf("not protected: %q", ur.Keep)
+	}
+	if _, err := addUserRule(ruleKindRemove, "güzel reklam"); err != nil {
+		t.Fatal(err)
+	}
+	if s := readAll(t, rulesPath()); !strings.Contains(s, "keep: Çeviren: Işıl Şen") || !strings.Contains(s, "remove: güzel reklam") {
+		t.Errorf("%q", s) // rewritten as UTF-8, both rules readable
+	}
+	os.WriteFile(settingsPath(), in8(t, &cp1254, `{"roots":["Z:\\Türkçe Şarkılar"]}`), 0o644)
+	if s := loadSettings(); len(s.Roots) != 1 || s.Roots[0] != `Z:\Türkçe Şarkılar` {
+		t.Errorf("%q", s.Roots)
 	}
 }
 

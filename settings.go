@@ -92,7 +92,8 @@ func loadSettings() *Settings {
 			}
 			continue
 		}
-		text, _, _ := decode(b) // Notepad may have saved it with a byte-order mark
+		text, enc, _ := decode(b) // Notepad may have saved it with a byte-order mark or as ANSI
+		text = readable(enc, text)
 		s := defaultSettings()
 		if json.Unmarshal([]byte(text), s) != nil {
 			s = defaultSettings()
