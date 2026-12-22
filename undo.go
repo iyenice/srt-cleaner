@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -52,6 +53,7 @@ func hashOf(b []byte) string {
 // undoWriter writes the undo file of one clean. The file is made with the
 // first entry, so a clean that changes nothing leaves none.
 type undoWriter struct {
+	mu   sync.Mutex // several files are cleaned at a time
 	path string
 	f    *os.File
 	size int64 // end of the last complete entry
@@ -62,6 +64,8 @@ func newUndoWriter(now time.Time) *undoWriter {
 }
 
 func (u *undoWriter) add(path string, before, after []byte, lines []string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	if u.f == nil {
 		if err := os.MkdirAll(undoDir(), 0o755); err != nil {
 			return err

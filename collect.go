@@ -201,8 +201,12 @@ func listDir(dir string, recursive bool, prog *listProgress, skip *skipList) (l 
 			}
 			continue
 		}
-		if low := strings.ToLower(de.Name()); strings.HasSuffix(low, ".srtclean-old") || strings.HasSuffix(low, ".srtclean-tmp") {
-			l.errs = append(l.errs, fmt.Errorf("%s: left over from an interrupted save; check it, then delete it (an -old file may hold the original)", p))
+		switch low := strings.ToLower(de.Name()); {
+		case strings.HasSuffix(low, ".srtclean-old"):
+			l.errs = append(l.errs, fmt.Errorf("%s: left over from an interrupted save; check it, then delete it (it may hold the original)", p))
+			continue
+		case strings.HasSuffix(low, ".srtclean-tmp"):
+			l.errs = append(l.errs, fmt.Errorf("%s: unfinished copy from an interrupted save; cleaning that subtitle again removes it", p))
 			continue
 		}
 		if !isSubtitle(p) {

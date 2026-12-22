@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Hit is a cue the preview shows: promo (ticked) or suspect (unticked).
@@ -143,7 +145,7 @@ func readSubtitle(path string) ([]byte, error) {
 
 // readableCue is the cue as it is judged and shown, see readable.
 func readableCue(encoding string, c Cue) Cue {
-	if encoding != "8-bit" && encoding != damagedUTF8 {
+	if !needsReading(encoding) {
 		return c
 	}
 	c.Text = readable(encoding, c.Text)
@@ -392,13 +394,15 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 // runs when everything else is ready. After an error target is unchanged, or
 // kept aside as .srtclean-old (errStranded).
 func swapIn(source, target string, was, out []byte, st os.FileInfo, before func() error) (os.FileInfo, error) {
-	tmp := target + ".srtclean-tmp"
-	// a leftover from an earlier interrupted save may hold the only copy of an
+	tmp, old := sideNames(target)
+	// an -old file from an interrupted save may hold the only copy of an
 	// original: never overwrite or delete it, let the user look first
-	for _, p := range []string{tmp, target + ".srtclean-old"} {
-		if _, err := os.Lstat(p); err == nil {
-			return nil, fmt.Errorf("%w: %s is left over from an interrupted save; check it, then delete it", errUnsafe, filepath.Base(p))
-		}
+	if _, err := os.Lstat(old); err == nil {
+		return nil, fmt.Errorf("%w: %s is left over from an interrupted save; check it, then delete it", errUnsafe, filepath.Base(old))
+	}
+	defer useName(target)()
+	if err := clearUnfinished(target, tmp); err != nil {
+		return nil, err
 	}
 	if err := writeSynced(tmp, out, st.Mode().Perm()); err != nil {
 		if !errors.Is(err, os.ErrExist) {
@@ -443,6 +447,71 @@ func swapIn(source, target string, was, out []byte, st os.FileInfo, before func(
 		return nil, nil // the swap itself is done
 	}
 	return nst, nil
+}
+
+// maxPlainName: NAS systems allow 255 bytes for a file name, 143 in an
+// encrypted Synology folder. Longer names get shorter ones for the temp files.
+const maxPlainName = 120
+
+// sideNames returns the names used while target is being replaced: the new
+// content, and the original if it has to be moved aside. They always stand
+// next to target and show its name, or the start of it.
+func sideNames(target string) (tmp, old string) {
+	dir, name := filepath.Split(target)
+	if len(name) > maxPlainName {
+		cut := 60
+		for !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = strings.TrimRight(name[:cut], " .") + "~" + hashOf([]byte(name))[:12]
+	}
+	return dir + name + ".srtclean-tmp", dir + name + ".srtclean-old"
+}
+
+// inUse counts the saves that are running, by file name: with several at a
+// time, a temp file may belong to another one (the same file can be in the
+// list as Z:\… and as \\server\…).
+var inUse = struct {
+	sync.Mutex
+	n map[string]int
+}{n: map[string]int{}}
+
+// useName marks a target as being saved until the returned func is called.
+func useName(target string) func() {
+	k := strings.ToLower(filepath.Base(target))
+	inUse.Lock()
+	inUse.n[k]++
+	inUse.Unlock()
+	return func() {
+		inUse.Lock()
+		if inUse.n[k]--; inUse.n[k] == 0 {
+			delete(inUse.n, k)
+		}
+		inUse.Unlock()
+	}
+}
+
+// clearUnfinished removes the temp file that a crash left behind. It is only
+// called while the file that was read is in place and no -old file exists: then
+// the temp file is just an unfinished copy.
+func clearUnfinished(target, tmp string) error {
+	st, err := os.Lstat(tmp)
+	if err != nil {
+		return nil // nothing there; if it cannot be read, writing it fails next
+	}
+	inUse.Lock()
+	busy := inUse.n[strings.ToLower(filepath.Base(target))] > 1
+	inUse.Unlock()
+	if busy {
+		return fmt.Errorf("%s is being saved already, try again", filepath.Base(target))
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("%w: %s exists and is not a plain file", errUnsafe, filepath.Base(tmp))
+	}
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cannot remove %s, left over from an interrupted save: %w", filepath.Base(tmp), err)
+	}
+	return nil
 }
 
 // verify is verifyRebuild; a variable so a test can prove that a save really
@@ -509,7 +578,11 @@ func writeBackup(path string, b []byte) error {
 		}
 		bak = fmt.Sprintf("%s.%d.bak", path, n)
 	}
-	tmp := bak + ".srtclean-tmp"
+	tmp, _ := sideNames(bak)
+	defer useName(bak)()
+	if err := clearUnfinished(bak, tmp); err != nil {
+		return err
+	}
 	if err := writeSynced(tmp, b, 0o644); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("%w: %s is left over from an interrupted save; check it, then delete it", errUnsafe, filepath.Base(tmp))
@@ -574,7 +647,7 @@ func replaceFile(tmp, target string) error {
 			return nil
 		}
 	}
-	old := target + ".srtclean-old"
+	_, old := sideNames(target)
 	if _, err := os.Lstat(old); err == nil {
 		return fmt.Errorf("%w: %s appeared during the save", errUnsafe, filepath.Base(old))
 	}

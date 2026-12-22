@@ -22,7 +22,7 @@ type Cue struct {
 // Doc is a parsed subtitle file that can be rebuilt with some cues dropped.
 type Doc struct {
 	Format   string // srt, vtt, microdvd, ass
-	Encoding string // utf-8, utf-8-bom, utf-16le, utf-16be, 8-bit, damagedUTF8
+	Encoding string // utf-8, utf-8-bom, utf-16le, utf-16be, damagedUTF8, or one of enc8 …
 	src      string // decoded text, without trailing zero padding
 	pad      string // trailing zero padding, written back as it was
 	bom      bool   // UTF-16: the file started with a byte-order mark
@@ -121,7 +121,7 @@ func decode(b []byte) (string, string, bool) {
 	if mostlyUTF8(b) {
 		return string(b), damagedUTF8, false
 	}
-	return string(b), "8-bit", false
+	return string(b), guess8(b), false
 }
 
 // damagedUTF8: UTF-8 with a few bytes that are not (a cut-off copy, or a line

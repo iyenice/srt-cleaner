@@ -198,7 +198,7 @@ func TestJudgeVersionFollowsTheRules(t *testing.T) {
 			fmt.Fprintf(h, "%s|%s|%v|%v\n", ru.re, ru.reason, ru.need, ru.veto)
 		}
 	}
-	const wantVersion, wantRules = "2026-12-22b", "9aeac814af9e7bb2"
+	const wantVersion, wantRules = "2026-12-22c", "9aeac814af9e7bb2"
 	if got := fmt.Sprintf("%x", h.Sum(nil))[:16]; judgeVersion != wantVersion || got != wantRules {
 		t.Errorf("rules %s with judgeVersion %s; expected %s with %s", got, judgeVersion, wantRules, wantVersion)
 	}

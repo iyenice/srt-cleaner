@@ -220,9 +220,15 @@ func TestWinCrashBeforeReplace(t *testing.T) {
 	if len(errs) == 0 {
 		t.Error("leftover not reported by the next scan")
 	}
-	if _, err := CleanFile(ScanFile(p), CleanOptions{Overwrite: true}); !errors.Is(err, errUnsafe) {
-		t.Errorf("clean with a leftover present must be refused, got %v", err)
+	// the original is in place, so the unfinished copy is worth nothing: the
+	// next clean replaces it
+	if n, err := CleanFile(ScanFile(p), CleanOptions{Overwrite: true}); n != 1 || err != nil {
+		t.Errorf("clean after the crash: %d %v", n, err)
 	}
+	if sum(t, p) != sha(cleanedSRT) {
+		t.Error("not cleaned as expected")
+	}
+	noLeftovers(t, p)
 }
 
 func TestWinCrashDuringReplace(t *testing.T) {

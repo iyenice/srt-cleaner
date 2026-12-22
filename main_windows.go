@@ -385,11 +385,11 @@ func (a *app) build() error {
 	a.logTE.SetMaxLength(0x7FFFFFFE) // default edit limit is 32K characters
 	a.mw.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
 		if a.busy {
-			// let the current file finish so nothing is left half-written
+			// let the files being saved finish so nothing is left half-written
 			*canceled = true
 			a.cancel.Store(true)
 			a.closeWhenDone = true
-			a.setStatus("Stopping… the window closes as soon as the current file is finished.")
+			a.setStatus("Stopping… the window closes as soon as the files being saved are finished.")
 			return
 		}
 		a.cancel.Store(true)
@@ -890,7 +890,7 @@ func (a *app) startTicker(show func()) *ticker {
 					t.flush()
 					show()
 					if a.cancel.Load() {
-						a.setStatus("Stopping … finishing the file being saved, if any.")
+						a.setStatus("Stopping … finishing the files being saved, if any.")
 					}
 				}
 			})
@@ -1174,22 +1174,20 @@ func (a *app) clean() {
 		lw.Printf("\n%s\n", header(modeName(o)))
 		var fixed []string
 		var cues, errs int
-		handled, stopped := len(todo), false
 		curRoot := ""
-		for i, fr := range todo {
-			if a.cancel.Load() {
-				lw.Printf("  STOPPED by user, %d file(s) left untouched\n", len(todo)-i)
-				handled, stopped = i, true
-				break
-			}
+		one := func(fr *FileReport) (int, error) {
+			current.Store(fr.Path) // the file whose save started last
+			n, err := CleanFile(fr, o)
+			handledN.Add(1)
+			return n, err
+		}
+		handled := cleanFiles(todo, cleanWorkers, one, a.cancel.Load, func(i int, r cleaned) {
+			fr, n, err := todo[i], r.n, r.err
 			if r := rootOf(roots, fr.Path); r != curRoot {
 				curRoot = r
 				lw.Printf("== %s\n", r)
 			}
 			rel := relName(roots, fr.Path)
-			current.Store(fr.Path) // the file being saved now
-			n, err := CleanFile(fr, o)
-			handledN.Add(1)
 			if err != nil {
 				errs++
 				lw.Printf("  ERROR  %s: %v\n", rel, err)
@@ -1230,6 +1228,10 @@ func (a *app) clean() {
 					}
 				}
 			})
+		})
+		stopped := handled < len(todo)
+		if stopped {
+			lw.Printf("  STOPPED by user, %d file(s) left untouched\n", len(todo)-handled)
 		}
 		// summary in the same shape as v0.1
 		var checks []string

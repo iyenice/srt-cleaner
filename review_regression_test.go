@@ -379,16 +379,18 @@ func TestReview_NBSPArrow(t *testing.T) {
 	}
 }
 
-// N5: a leftover temp file of an interrupted backup is a final error.
-func TestReview_LeftoverBackupTempIsFinal(t *testing.T) {
+// N5: a leftover temp file of an interrupted backup does not stop the next one.
+func TestReview_LeftoverBackupTempIsReplaced(t *testing.T) {
 	p, fr := scanned(t, "b.srt", promoSRT)
 	os.WriteFile(p+".bak.srtclean-tmp", []byte("x"), 0o644)
-	_, err := CleanFile(fr, CleanOptions{Overwrite: true, Backup: true})
-	if !finalErr(err) {
-		t.Fatalf("want a final error, got %v", err)
+	if _, err := CleanFile(fr, CleanOptions{Overwrite: true, Backup: true}); err != nil {
+		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(p + ".bak.srtclean-tmp"); string(b) != "x" {
-		t.Error("leftover changed")
+	if readAll(t, p+".bak") != promoSRT {
+		t.Error("backup is not the original")
+	}
+	if _, err := os.Stat(p + ".bak.srtclean-tmp"); err == nil {
+		t.Error("leftover still there")
 	}
 }
 

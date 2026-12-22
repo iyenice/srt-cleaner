@@ -163,8 +163,10 @@ func TestRunawayCustomRuleIsNotTicked(t *testing.T) {
 	}
 }
 
+// Only an -old file can hold an original. (An unfinished -tmp copy is removed,
+// see TestUnfinishedCopyIsReplaced.)
 func TestLeftoverFromEarlierSaveIsNeverOverwritten(t *testing.T) {
-	for _, suffix := range []string{".srtclean-old", ".srtclean-tmp"} {
+	for _, suffix := range []string{".srtclean-old"} {
 		p, fr := scanned(t, "l.srt", promoSRT)
 		os.WriteFile(p+suffix, []byte("ORIGINAL FROM A CRASH"), 0o644)
 		_, err := CleanFile(fr, CleanOptions{Overwrite: true})
