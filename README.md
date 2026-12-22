@@ -14,7 +14,7 @@ Timecodes are never touched. Only whole cues are removed, and `.srt` cue numbers
 ## Using it
 
 1. **Folders** — add a folder, single files, a network share (Network / NAS…), paste a path, or drag and drop.
-2. **Options** — include subfolders; overwrite the originals or write `name.clean.srt` copies; optionally keep a `.bak` backup. **Skip unchanged files** (on by default) does not read files again where the last scan found nothing, as long as their size and date are the same; untick it to check everything.
+2. **Options** — include subfolders; overwrite the originals or write `name.clean.srt` copies; optionally keep a `.bak` backup. Older backups and copies with other content are never replaced; the new one gets a number. **Skip unchanged files** (on by default) does not read files again where the last scan found nothing, as long as their size and date are the same; untick it to check everything.
 3. **Scan & preview** — nothing is changed yet. Ticked rows are promo and will be removed. Yellow rows are "check" rows: they look suspicious (a link, a domain, a possible credit) but are only removed if you tick them. Double-click a row to show the file in Explorer.
 4. **Clean** — removes the ticked cues. Each row turns into "removed ✓" and the full report is on the Log tab.
 

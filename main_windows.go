@@ -1161,6 +1161,9 @@ func (a *app) clean() {
 				cues += n
 				fixed = append(fixed, fmt.Sprintf("%s  [%d promo cue(s) removed]", fr.Path, n))
 				lw.Printf("  FIXED  %s  [%d promo cue(s) removed]\n", rel, n)
+				if !o.Overwrite {
+					lw.Printf("         saved as %s\n", filepath.Base(fr.SavedAs))
+				}
 			}
 			f, cerr := fr, err
 			a.mw.Synchronize(func() {

@@ -30,7 +30,8 @@ type FileReport struct {
 	Encoding string
 	Size     int64
 	ModTime  time.Time
-	Cues     int // cues in the file
+	Cues     int    // cues in the file
+	SavedAs  string // where CleanFile wrote the result
 	Hits     []*Hit
 	Err      error
 	Skipped  string
@@ -63,8 +64,8 @@ func isSubtitle(path string) bool {
 	if !supportedExts[filepath.Ext(low)] {
 		return false
 	}
-	// our own outputs (name.clean.srt), but not e.g. "Mr.Clean.Movie.srt"
-	return !strings.HasSuffix(low, ".clean"+filepath.Ext(low))
+	// our own outputs (name.clean.srt, name.clean-2.srt), but not e.g. "Mr.Clean.Movie.srt"
+	return !ownCopy.MatchString(strings.TrimSuffix(low, filepath.Ext(low)))
 }
 
 // ScanFile classifies every cue in one file.
@@ -208,10 +209,13 @@ func guardRunawayRules(fr *FileReport) {
 	}
 }
 
+// ownCopy: the name (without extension) of a cleaned copy.
+var ownCopy = regexp.MustCompile(`[^/\\]\.clean(-[0-9]+)?$`)
+
 // CleanOptions mirrors the two save modes of the old app.
 type CleanOptions struct {
 	Overwrite bool // false = write name.clean.ext next to the original
-	Backup    bool // with Overwrite: keep name.ext.bak (never replaced once made)
+	Backup    bool // with Overwrite: keep name.ext.bak (an older one stays, see writeBackup)
 }
 
 // CleanFile removes the ticked cues. Returns how many were removed.
@@ -272,8 +276,23 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 	if !o.Overwrite {
 		ext := filepath.Ext(fr.Path)
 		target = strings.TrimSuffix(fr.Path, ext) + ".clean" + ext
+		// a copy with other content may hold your own edits: keep it and use
+		// the next free number
+		for n := 2; ; n++ {
+			tst, err := os.Lstat(target)
+			if err != nil || !tst.Mode().IsRegular() || tst.Mode().Perm()&0o200 == 0 {
+				break // free, or refused below
+			}
+			if old, err := os.ReadFile(target); err != nil {
+				return 0, fmt.Errorf("cannot read %s: %w", filepath.Base(target), err)
+			} else if bytes.Equal(old, out) {
+				fr.SavedAs = target
+				return len(drop), nil // this very copy is there already
+			}
+			target = fmt.Sprintf("%s.clean-%d%s", strings.TrimSuffix(fr.Path, ext), n, ext)
+		}
 	} else if o.Backup {
-		if err := writeBackup(fr.Path+".bak", b); err != nil {
+		if err := writeBackup(fr.Path, b); err != nil {
 			return 0, err
 		}
 	}
@@ -335,6 +354,7 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 			fr.Size, fr.ModTime = nst.Size(), nst.ModTime()
 		}
 	}
+	fr.SavedAs = target
 	return len(drop), nil
 }
 
@@ -376,17 +396,31 @@ func verifyRebuild(d *Doc, drop map[int]bool, out []byte, name string) error {
 	return nil
 }
 
-// writeBackup keeps the original as name.ext.bak. An existing backup (an
-// older original) is never replaced. It is written to a temp file and renamed,
+// writeBackup keeps the original as name.ext.bak. An existing backup with
+// other content (an older original) is never replaced: then the new one is
+// name.ext.2.bak and so on. It is written to a temp file and renamed,
 // so a backup that failed half-way (full disk) can never be taken for a good one.
-func writeBackup(bak string, b []byte) error {
-	if st, err := os.Lstat(bak); err == nil {
+func writeBackup(path string, b []byte) error {
+	bak := path + ".bak"
+	for n := 2; ; n++ {
+		st, err := os.Lstat(bak)
+		if os.IsNotExist(err) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("cannot check backup, file not changed: %v", err)
+		}
 		if !st.Mode().IsRegular() {
 			return fmt.Errorf("%w: %s exists and is not a plain file", errUnsafe, filepath.Base(bak))
 		}
-		return nil
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("cannot check backup, file not changed: %v", err)
+		old, err := os.ReadFile(bak)
+		if err != nil {
+			return fmt.Errorf("cannot check backup, file not changed: %v", err)
+		}
+		if bytes.Equal(old, b) {
+			return nil // backed up already
+		}
+		bak = fmt.Sprintf("%s.%d.bak", path, n)
 	}
 	tmp := bak + ".srtclean-tmp"
 	if err := writeSynced(tmp, b, 0o644); err != nil {

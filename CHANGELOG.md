@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2 (2026-12-22)
+
+- "Keep a .bak backup": when an older `.bak` with other content is there, it stays and the current file is backed up as `name.srt.2.bak` (then `.3.bak`, …). Before, no new backup was made.
+- "Cleaned copies": an existing `name.clean.srt` with other content (your own edits, for example) stays and the new copy is `name.clean-2.srt`. Before, it was replaced. The Log tab names the copy.
+
 ## 1.1.1 (2026-12-22)
 
 From an independent audit of the whole app.
