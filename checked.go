@@ -28,7 +28,7 @@ type checkedFiles struct {
 
 // judgeVersion is the day that last changed how cues are judged. Change
 // it with every change to the detection, so all files are checked again.
-const judgeVersion = "2026-12-22"
+const judgeVersion = "2026-12-22b"
 
 // judgeID changes with judgeVersion and with rules.txt: then every file is
 // checked again.

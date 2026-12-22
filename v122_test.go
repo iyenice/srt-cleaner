@@ -108,3 +108,19 @@ func TestJunkFileCannotReserveMuchMemory(t *testing.T) {
 		t.Error(n)
 	}
 }
+
+func TestSpokenSubtitleSite(t *testing.T) {
+	for _, s := range []string{"The file came from OpenSubtitles.", "They got the subtitles from Subscene.", "OpenSubtitles? Never heard of it.",
+		"I read it on Addic7ed.", "Try Podnapisi, it has everything.", "- Where from?\n- Subscene, he said."} {
+		if v := verdictAt(t, s, 100); v != Suspect {
+			t.Errorf("%q is %v, want a check row", s, v)
+		}
+	}
+	for _, s := range []string{"Subtitles downloaded from OpenSubtitles", "OpenSubtitles", "Do you like it? Get it at www.OpenSubtitles.org", "-= Subscene =-",
+		"Support us and become VIP member\nto remove all ads from OpenSubtitles.org", "Subtitles by Subscene", "We have the best at Podnapisi.net",
+		"Watch any video online with Open-SUBTITLES\nFree Browser extension: osdb.link/ext"} {
+		if v := verdictAt(t, s, 100); v != Promo {
+			t.Errorf("%q is %v, want removed", s, v)
+		}
+	}
+}

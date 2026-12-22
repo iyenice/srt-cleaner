@@ -67,6 +67,10 @@ var telegramAdvert = regexp.MustCompile(linkish.String() + `|@\w|(?i:\b(our|my|n
 // talk: somebody is speaking about the site or the telegram, so it is no advert.
 var talk = regexp.MustCompile(`(?i)\?\W*$|\b(i|i'm|me|my|he|she|his|her|we|was|were|did|does|said|says|sent|had|sir|is\s+it|it's|that's)\b`)
 
+// siteTalk: a sentence about a subtitle site. "Subtitles downloaded from
+// OpenSubtitles" and "Support OpenSubtitles!" have none of these words.
+var siteTalk = regexp.MustCompile(talk.String() + `|(?i:\b(they|them|came|come|comes|got|get|gets|found|find|heard|never|used|use|uses|like|likes|loves?|hates?|is|are|has|had|have|been|works?|worked|died|sued|hacked|closed|stole|try|tried|ask|asked|check|checked|look|looked)\b)`)
+
 // labelAnswer: "Subtitles: off", "Captions: English" name no person or group.
 var labelAnswer = regexp.MustCompile(`(?i):\s*(on|off|none|yes|not|now|here|there|please|english|spanish|french|german|dutch|italian|turkish|available|disabled|enabled|missing|ready|done|both|same|unknown)[\s\pP]*$`)
 
@@ -97,8 +101,12 @@ var promoRules = append([]rule{
 	r(`\byts\s*\.\s*(bz|gg|mx|lt|am|ag|rs|pm|do|lol|ltd)\b`, "YTS site", "yts"),
 	r(`\byts\s*movies\b|\byify\b`, "YIFY/YTS", "yts", "yify").vetoes(talk),
 	r(`\brarbg\b`, "RARBG", "rarbg").vetoes(talk),
-	r(`\bopen-?subtitles\b|open\s+subtitles\s*\.\s*(org|com)|\bsubscene\b|\baddic7ed\b|\bpodnapisi\b|subtitles\s*\.\s*org|\bcenflix\b|\bmy-subs\b|getdirectlink|\bhdmovie8\b|\bexplosiveskull\b|\bpsarips\b|titlovi\s*\.\s*com|\bosdb\.link\b|\b(turkce)?altyazi\s*\.\s*(org|net|com)\b|\bplanetdp\s*\.\s*org\b|\bdivxplanet\s*\.\s*com\b|`+subtitleSites, "subtitle/movie site",
-		"open", "subscene", "addic7ed", "podnapisi", "subtitles", "cenflix", "my-subs", "getdirectlink", "hdmovie8", "explosiveskull", "psarips", "titlovi", "osdb", "altyazi", "planetdp", "divxplanet",
+	// people in films may name these ("The file came from OpenSubtitles."): with
+	// a web address it is an advert, without one a sentence is only shown
+	r(`\b(open-?subtitles|subscene|addic7ed|podnapisi)\s*\.\s*[a-z]{2,4}\b`, "subtitle/movie site", "opensubtitles", "open-subtitles", "subscene", "addic7ed", "podnapisi"),
+	r(`\bopen-?subtitles\b|\bsubscene\b|\baddic7ed\b|\bpodnapisi\b`, "subtitle/movie site", "opensubtitles", "open-subtitles", "subscene", "addic7ed", "podnapisi").vetoes(siteTalk),
+	r(`open\s+subtitles\s*\.\s*(org|com)|subtitles\s*\.\s*org|\bcenflix\b|\bmy-subs\b|getdirectlink|\bhdmovie8\b|\bexplosiveskull\b|\bpsarips\b|titlovi\s*\.\s*com|\bosdb\.link\b|\b(turkce)?altyazi\s*\.\s*(org|net|com)\b|\bplanetdp\s*\.\s*org\b|\bdivxplanet\s*\.\s*com\b|`+subtitleSites, "subtitle/movie site",
+		"open", "subtitles", "cenflix", "my-subs", "getdirectlink", "hdmovie8", "explosiveskull", "psarips", "titlovi", "osdb", "altyazi", "planetdp", "divxplanet",
 		"subdivx", "argenteam", "legendas", "subspedia", "subcentral", "napiprojekt", "notabenoid", "tvsubtitles", "moviesubtitles", "subtitlecat", "subf2m", "downsub", "sous-titres"),
 	r(`remove\s+all\s+ads|opt\s+out\s+of\s+all\s+ads|^\W*advertise\s+your\s+(product|brand|business)|support\s+us\s+and\s+become\s+(a\s+)?vip|become\s+a?\s*vip\s+member`, "advert", "ads", "advertise", "vip").needs(linkish),
 	r(`watch\s+(movies|films)\s+(and\s+tv\s+shows\s+)?online|free\s+online\s+movies|want\s+more\s+fun\s+like\b.*\bmovie|free\s+warez|best\s+(movie|subtitle)s?\s+site`, "advert", "watch", "online", "want", "warez", "best").needs(linkish),
@@ -131,7 +139,7 @@ var suspectRules = append([]rule{
 	r(`^\W*(subtitles?|subs?|captions?)\b.{0,20}\bby\b`, "possible credit", "by"),
 	r(`^\W*`+workCreditVerb+`\s+by\b`, "possible credit", "by").vetoes(creditVeto),
 	r(`^\W*(english\s+)?(subtitles|subs|captions|closed\s+captions?|ripped|encoded)\s*:\s*\S`, "possible credit", "subtitles", "subs", "caption", "ripped", "encoded"),
-	r(`\byts\b|\byify\b|\brarbg\b`, "names a movie site", "yts", "yify", "rarbg"),
+	r(`\byts\b|\byify\b|\brarbg\b|\bopen-?subtitles\b|\bsubscene\b|\baddic7ed\b|\bpodnapisi\b`, "names a movie site", "yts", "yify", "rarbg", "opensubtitles", "open-subtitles", "subscene", "addic7ed", "podnapisi"),
 	r(`\btelegram\s+(channel|group|kanal)`, "names a telegram channel", "telegram"),
 }, foreignSuspectRules()...)
 
