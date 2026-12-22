@@ -269,6 +269,8 @@ func (d *Doc) parseLines(s string, cueOf func(string) (bool, string, string)) {
 // each line starts in src (block starts at off). Same lines as replacing
 // "\r\n" with "\n" and splitting at "\n".
 func linesAt(blk string, off int) (lines []string, at []int) {
+	n := strings.Count(blk, "\n") + 1
+	lines, at = make([]string, 0, n), make([]int, 0, n)
 	ls := 0
 	for {
 		at = append(at, off+ls)

@@ -21,7 +21,24 @@ type listProgress struct {
 	mu      sync.Mutex
 	folders int
 	files   int
-	current string // a folder that is being read
+	current string   // a folder that is being read
+	skipped []string // folders left out because of the skip list
+}
+
+func (p *listProgress) skip(dir string) {
+	if p != nil {
+		p.mu.Lock()
+		p.skipped = append(p.skipped, dir)
+		p.mu.Unlock()
+	}
+}
+
+// skippedDirs is only complete when collect has returned.
+func (p *listProgress) skippedDirs() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	sort.Strings(p.skipped)
+	return append([]string{}, p.skipped...)
 }
 
 func (p *listProgress) get() (folders, files int, current string) {
@@ -54,13 +71,13 @@ func (p *listProgress) done(files int) {
 // Hidden/system files and folders, and macOS "._name" leftovers, are not
 // scanned (Explorer doesn't show them either); they are returned in hidden.
 func Collect(roots []string, recursive bool, cancel func() bool) (files, hidden []string, errs []error) {
-	return collect(roots, recursive, cancel, nil, nil)
+	return collect(roots, recursive, cancel, nil, nil, nil)
 }
 
 // collect also reports progress, and puts the size and modified time of every
 // file into stamps; the folder listing holds them, so this costs no extra
-// request to the NAS. Both may be nil.
-func collect(roots []string, recursive bool, cancel func() bool, prog *listProgress, stamps map[string]stamp) (files, hidden []string, errs []error) {
+// request to the NAS. skip names folders to leave out. All may be nil.
+func collect(roots []string, recursive bool, cancel func() bool, prog *listProgress, stamps map[string]stamp, skip *skipList) (files, hidden []string, errs []error) {
 	seen := map[string]bool{}
 	add := func(p string) {
 		k := strings.ToLower(filepath.Clean(p))
@@ -88,7 +105,7 @@ func collect(roots []string, recursive bool, cancel func() bool, prog *listProgr
 			}
 			continue
 		}
-		l := listTree(root, recursive, cancel, prog)
+		l := listTree(root, recursive, cancel, prog, skip)
 		for _, f := range l.files {
 			add(f.path)
 			if f.known && stamps != nil {
@@ -119,14 +136,14 @@ type found struct {
 
 // listTree lists a folder tree, several folders at a time. When cancel reports
 // true it returns at once with what it has, without waiting for a slow share.
-func listTree(root string, recursive bool, cancel func() bool, prog *listProgress) listing {
+func listTree(root string, recursive bool, cancel func() bool, prog *listProgress, skip *skipList) listing {
 	todo := make(chan string, listWorkers)
 	out := make(chan listing, listWorkers) // room for every worker: none is ever stuck after a stop
 	defer close(todo)
 	for w := 0; w < listWorkers; w++ {
 		go func() {
 			for dir := range todo {
-				out <- listDir(dir, recursive, prog)
+				out <- listDir(dir, recursive, prog, skip)
 			}
 		}()
 	}
@@ -163,7 +180,7 @@ func listTree(root string, recursive bool, cancel func() bool, prog *listProgres
 }
 
 // listDir reads one folder.
-func listDir(dir string, recursive bool, prog *listProgress) (l listing) {
+func listDir(dir string, recursive bool, prog *listProgress, skip *skipList) (l listing) {
 	defer func() {
 		if e := recover(); e != nil {
 			l = listing{fail: fmt.Sprintf("%s: %v\n%s", dir, e, debug.Stack())}
@@ -180,7 +197,11 @@ func listDir(dir string, recursive bool, prog *listProgress) (l listing) {
 		p := filepath.Join(dir, de.Name())
 		if de.IsDir() {
 			if recursive && !skipDir(de.Name()) && !isHidden(de) {
-				l.dirs = append(l.dirs, p)
+				if skip.has(p, de.Name()) {
+					prog.skip(p)
+				} else {
+					l.dirs = append(l.dirs, p)
+				}
 			}
 			continue
 		}

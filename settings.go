@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-const appVersion = "1.1.2"
+const appVersion = "1.2.0"
 
 // Settings are remembered between runs in settings.json next to the exe.
 type Settings struct {
@@ -16,6 +16,7 @@ type Settings struct {
 	Overwrite  bool     `json:"overwrite"`
 	Backup     bool     `json:"backup"`
 	SkipSeen   bool     `json:"skip_unchanged"`
+	SkipDirs   []string `json:"skip_folders"` // see skipList
 	Servers    []string `json:"servers"`
 	LastServer string   `json:"last_server"`
 	W          int      `json:"width"`
@@ -81,6 +82,9 @@ func loadSettings() *Settings {
 		}
 		s := defaultSettings()
 		if json.Unmarshal(b, s) != nil {
+			if i == 0 {
+				os.Rename(p, p+".damaged") // a typing slip must not cost the folder list
+			}
 			return defaultSettings()
 		}
 		if i > 0 {

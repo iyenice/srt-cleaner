@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.0 (2026-12-22)
+
+New
+- **Undo…** puts files back exactly as they were before a clean. The original is saved next to the app, and flushed to disk, before a subtitle is replaced; if that fails, the subtitle is not changed. A file that was changed after the clean is never overwritten by an undo. The last 20 cleans are kept, up to 300 MB; the newest always stays.
+- **Skip folders…** for folders that are never scanned, by name or by full path. The Log tab names the folders that were left out, and entries that matched nothing.
+
+Detection
+- Turkish 8-bit files (Windows-1254): "Çeviren: …" and similar credits were missed and shown with wrong letters. The file itself keeps its encoding.
+- Adverts for Turkish subtitle sites, "enter code … at www…" adverts, and adverts hidden with invisible characters are found.
+- "Do you want subtitles for any video?" adverts are removed again; since 1.1.1 they were only check rows.
+
+Faster
+- About 35 to 40% faster on a benchmark of 2,000 files, with the same results.
+- Large previews need less memory: a row no longer keeps its whole file in memory.
+
+Fixed
+- A damaged `settings.json` is kept as `settings.json.damaged` instead of being overwritten.
+
+All files are read once more after this update, because the detection changed.
+
 ## 1.1.2 (2026-12-22)
 
 - "Keep a .bak backup": when an older `.bak` with other content is there, it stays and the current file is backed up as `name.srt.2.bak` (then `.3.bak`, …). Before, no new backup was made.

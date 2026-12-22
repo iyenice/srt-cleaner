@@ -43,7 +43,8 @@ type app struct {
 	scanPB        *walk.PushButton
 	cleanPB       *walk.PushButton
 	stopPB        *walk.PushButton
-	rootBtns      []*walk.PushButton
+	rootBtns      []*walk.PushButton // off while a scan or clean runs
+	skipPB        *walk.PushButton
 	progress      *walk.ProgressBar
 	status        *walk.StatusBarItem
 	summary       *walk.Label
@@ -149,7 +150,7 @@ func main() {
 }
 
 func (a *app) build() error {
-	a.rootBtns = make([]*walk.PushButton, 6)
+	a.rootBtns = make([]*walk.PushButton, 7)
 	a.tickBtns = make([]*walk.PushButton, 3)
 	nb := 0
 	btn := func(text string, f func()) PushButton {
@@ -268,6 +269,7 @@ func (a *app) build() error {
 											CheckBox{AssignTo: &a.backupCB, Text: "Keep a .bak backup", Checked: false},
 											CheckBox{AssignTo: &a.skipSeenCB, Text: "Skip unchanged files", Checked: a.s.SkipSeen, OnClicked: a.guard(a.invalidatePreview),
 												ToolTipText: "Files where nothing was found are not read again until their size or date changes. Untick to check everything."},
+											PushButton{AssignTo: &a.skipPB, Text: "Skip folders…", OnClicked: a.guard(a.editSkipFolders)},
 											HSpacer{},
 										},
 									},
@@ -280,6 +282,7 @@ func (a *app) build() error {
 											PushButton{AssignTo: &a.scanPB, Text: "Scan && preview", Font: bold, MinSize: Size{Width: 160, Height: 36}, OnClicked: a.guard(a.scan)},
 											PushButton{AssignTo: &a.cleanPB, Text: "Clean ticked cues", Font: bold, MinSize: Size{Width: 190, Height: 36}, Enabled: false, OnClicked: a.guard(a.clean)},
 											PushButton{AssignTo: &a.stopPB, Text: "Stop", MinSize: Size{Height: 36}, Enabled: false, OnClicked: func() { a.cancel.Store(true) }},
+											btn("Undo…", a.undo),
 											ProgressBar{AssignTo: &a.progress, MinSize: Size{Height: 20}},
 										},
 									},
@@ -366,6 +369,7 @@ func (a *app) build() error {
 	a.copiesRB.SetChecked(!a.s.Overwrite)
 	a.backupCB.SetChecked(false) // never pre-ticked: tick it yourself if you want .bak files
 	a.syncOptions()
+	a.showSkipCount()
 	a.refreshRoots()
 	if a.s.W > 400 && a.s.H > 300 {
 		b := a.mw.BoundsPixels()
@@ -615,6 +619,7 @@ func (a *app) setBusy(b bool) {
 	}
 	a.table.SetEnabled(!b)
 	a.recursiveCB.SetEnabled(!b)
+	a.skipPB.SetEnabled(!b)
 	a.skipSeenCB.SetEnabled(!b)
 	a.overwriteRB.SetEnabled(!b)
 	a.copiesRB.SetEnabled(!b)
@@ -922,6 +927,7 @@ func (a *app) scan() {
 	customRules.Store(ur)
 	roots := append([]string{}, a.s.Roots...)
 	recursive, skipSeen := a.s.Recursive, a.s.SkipSeen
+	skipDirs := append([]string{}, a.s.SkipDirs...)
 	a.cancel.Store(false)
 	a.stopNote = ""
 	a.model.hits = nil
@@ -960,9 +966,20 @@ func (a *app) scan() {
 		for _, l := range ur.Ignored {
 			lw.Printf("  RULES  ignored line in rules.txt: %s\n", l)
 		}
-		files, hidden, errs := collect(roots, recursive, a.cancel.Load, list, stamps)
+		files, hidden, errs := collect(roots, recursive, a.cancel.Load, list, stamps, newSkipList(skipDirs))
 		for _, e := range errs {
 			lw.Printf("  ERROR  %v\n", e)
+		}
+		if left := list.skippedDirs(); len(left) > 0 {
+			lw.Printf("  %d folder(s) left out because of your skip list:\n", len(left))
+			for _, d := range left {
+				lw.Printf("    %s\n", d)
+			}
+		}
+		if recursive && !a.cancel.Load() {
+			for _, e := range unmatched(skipDirs, list.skippedDirs()) {
+				lw.Printf("  on your skip list but not found here: %s\n", e)
+			}
 		}
 		for _, h := range hidden {
 			lw.Printf("  HIDDEN %s  (not scanned: hidden file or link)\n", relName(roots, h))
@@ -1134,6 +1151,10 @@ func (a *app) clean() {
 	go func() {
 		defer a.workerRecover()
 		defer tk.stop()
+		if o.Overwrite {
+			o.Undo = newUndoWriter(time.Now())
+			defer o.Undo.close()
+		}
 		lw := &logWriter{emit: tk.append}
 		lw.Printf("\n%s\n", header(modeName(o)))
 		var fixed []string
@@ -1225,6 +1246,10 @@ func (a *app) clean() {
 		lw.Printf("\n%d subtitle files scanned, %d skipped.\n", len(reports), skipped)
 		done := cleanMessage(cleanResult{Done: handled, Todo: len(todo), Fixed: len(fixed), Cues: cues, Errors: errs, Unticked: len(checks), Stopped: stopped})
 		lw.Printf("%s\n", done)
+		if o.Undo != nil {
+			o.Undo.close()
+			pruneUndo(undoKeepRuns, undoKeepSize)
+		}
 		saved := lw.save()
 		tk.stop()
 		a.mw.Synchronize(func() {

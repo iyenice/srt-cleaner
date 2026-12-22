@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -100,7 +101,10 @@ func FuzzClassifyPrefilter(f *testing.F) {
 }
 
 // reference versions of the hand-written fast paths
+var invisibleRe = regexp.MustCompile(`[\x{00ad}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}\x{2066}-\x{2069}\x{feff}]`)
+
 func plainTextRegex(s string) string {
+	s = strings.Join(invisibleRe.Split(s, -1), "") // not ReplaceAll: it would also change invalid UTF-8
 	s = tagSpace.Replace(s)
 	s = tagRe.ReplaceAllString(s, " ")
 	return strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))

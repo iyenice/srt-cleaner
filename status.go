@@ -137,3 +137,24 @@ func shortNote(s string, n int) string {
 	}
 	return s
 }
+
+// restoreResult is what an undo did.
+type restoreResult struct {
+	Done, Todo, Restored, Same, Failed int
+	Stopped                            bool
+}
+
+func restoreMessage(r restoreResult) string {
+	s := "Undo done"
+	if r.Stopped {
+		s = fmt.Sprintf("Undo stopped after %d of %d files", r.Done, r.Todo)
+	}
+	s += fmt.Sprintf(": %d file(s) restored", r.Restored)
+	if r.Same > 0 {
+		s += fmt.Sprintf(", %d already as before the clean", r.Same)
+	}
+	if r.Failed > 0 {
+		s += fmt.Sprintf(", %d NOT restored (reasons in the Log tab)", r.Failed)
+	}
+	return s + "."
+}

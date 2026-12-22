@@ -95,17 +95,35 @@ func ScanFile(path string) *FileReport {
 	n := len(d.Cues)
 	fr.Cues = n
 	for _, c := range d.Cues {
+		c = readableCue(d.Encoding, c)
 		v, why := Classify(c.Text)
 		v, why = safeVerdict(v, why, c, n)
 		if v != Keep {
 			// copy the text: c.Text points into the whole file, which a
 			// preview row would otherwise keep in memory
 			c.Text, c.Time = strings.Clone(c.Text), strings.Clone(c.Time)
+			for i, x := range c.extra {
+				c.extra[i] = strings.Clone(x)
+			}
 			fr.Hits = append(fr.Hits, &Hit{File: fr, Cue: c, Verdict: v, Reason: why, rule: why, Remove: v == Promo})
 		}
 	}
 	guardRunawayRules(fr)
 	return fr
+}
+
+// readableCue is the cue as it is judged and shown, see readable.
+func readableCue(encoding string, c Cue) Cue {
+	if encoding != "8-bit" {
+		return c
+	}
+	c.Text = readable(encoding, c.Text)
+	extra := make([]string, len(c.extra))
+	for i, x := range c.extra {
+		extra[i] = readable(encoding, x)
+	}
+	c.extra = extra
+	return c
 }
 
 // safeVerdict lowers "promo" to "check" where removing the whole cue could
@@ -169,6 +187,9 @@ func holdsDialogue(text string) bool {
 		v, why := Classify(l)
 		if v == Keep {
 			p := plainText(l)
+			if aboutSubtitles.MatchString(p) {
+				continue // "Do you want subtitles for any video?" above a site name
+			}
 			if dialogueDash.MatchString(p) || !wasNameNext && (afterCredit && !strings.Contains(p, "@") || sentenceEnd.MatchString(p)) {
 				return true
 			}
@@ -185,8 +206,10 @@ func holdsDialogue(text string) bool {
 var (
 	lineBreaks   = strings.NewReplacer(`\N`, "\n", `\n`, "\n", "|", "\n", "\r", "\n")
 	dialogueDash = regexp.MustCompile(`^[-–—]\s*[\p{L}¿¡]`)
-	namesNobody  = regexp.MustCompile(`(?i)(\bby|[:：])$`)
-	sentenceEnd  = regexp.MustCompile(`[.?!…]["'”»]?$`)
+	// adverts talk about subtitles; people in films hardly ever do
+	aboutSubtitles = regexp.MustCompile(`(?i)\bsubtitles?\b|altyaz|\bvip\s+member`)
+	namesNobody    = regexp.MustCompile(`(?i)(\bby|[:：])$`)
+	sentenceEnd    = regexp.MustCompile(`[.?!…]["'”»]?$`)
 )
 
 // guardRunawayRules: one of your own "remove" rules that hits many lines of a
@@ -214,8 +237,9 @@ var ownCopy = regexp.MustCompile(`[^/\\]\.clean(-[0-9]+)?$`)
 
 // CleanOptions mirrors the two save modes of the old app.
 type CleanOptions struct {
-	Overwrite bool // false = write name.clean.ext next to the original
-	Backup    bool // with Overwrite: keep name.ext.bak (an older one stays, see writeBackup)
+	Overwrite bool        // false = write name.clean.ext next to the original
+	Backup    bool        // with Overwrite: keep name.ext.bak (an older one stays, see writeBackup)
+	Undo      *undoWriter // with Overwrite: keeps the originals so the clean can be undone
 }
 
 // CleanFile removes the ticked cues. Returns how many were removed.
@@ -261,7 +285,7 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 		}
 	}
 	for _, h := range fr.Hits {
-		if h.Remove && d.Cues[h.Cue.Index].Text != h.Cue.Text {
+		if h.Remove && readable(d.Encoding, d.Cues[h.Cue.Index].Text) != h.Cue.Text {
 			return 0, errFileChanged
 		}
 	}
@@ -307,55 +331,89 @@ func CleanFile(fr *FileReport, o CleanOptions) (int, error) {
 			}
 		}
 	}
+	var before func() error
+	if o.Overwrite && o.Undo != nil {
+		before = func() error {
+			var lines []string
+			for _, h := range fr.Hits {
+				if h.Remove {
+					lines = append(lines, short(h.Cue.Text, 120))
+				}
+			}
+			if err := o.Undo.add(fr.Path, b, out, lines); err != nil {
+				return fmt.Errorf("could not save the undo copy, file not changed: %w", err)
+			}
+			return nil
+		}
+	}
+	nst, err := swapIn(fr.Path, target, b, out, st, before)
+	if err != nil {
+		return 0, err
+	}
+	if o.Overwrite && nst != nil {
+		fr.Size, fr.ModTime = nst.Size(), nst.ModTime()
+	}
+	fr.SavedAs = target
+	return len(drop), nil
+}
+
+// swapIn writes out next to target and puts it in place. source is the file
+// that was read (the same as target when overwriting); it must still hold
+// exactly was, with the size and time of st, right before the swap. before
+// runs when everything else is ready. After an error target is unchanged, or
+// kept aside as .srtclean-old (errStranded).
+func swapIn(source, target string, was, out []byte, st os.FileInfo, before func() error) (os.FileInfo, error) {
 	tmp := target + ".srtclean-tmp"
 	// a leftover from an earlier interrupted save may hold the only copy of an
 	// original: never overwrite or delete it, let the user look first
 	for _, p := range []string{tmp, target + ".srtclean-old"} {
 		if _, err := os.Lstat(p); err == nil {
-			return 0, fmt.Errorf("%w: %s is left over from an interrupted save; check it, then delete it", errUnsafe, filepath.Base(p))
+			return nil, fmt.Errorf("%w: %s is left over from an interrupted save; check it, then delete it", errUnsafe, filepath.Base(p))
 		}
 	}
 	if err := writeSynced(tmp, out, st.Mode().Perm()); err != nil {
 		if !errors.Is(err, os.ErrExist) {
 			os.Remove(tmp)
 		}
-		return 0, err
+		return nil, err
+	}
+	fail := func(err error) (os.FileInfo, error) {
+		os.Remove(tmp)
+		return nil, err
 	}
 	if err := hook("written"); err != nil {
-		os.Remove(tmp)
-		return 0, err
+		return fail(err)
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return fail(err)
+		}
 	}
 	// last look: someone may have saved the file while it was being cleaned.
 	// Compare the bytes too: some shares keep modified times only to 2 seconds.
-	nst, err := os.Stat(fr.Path)
+	nst, err := os.Stat(source)
 	if err != nil {
-		os.Remove(tmp)
-		return 0, err
+		return fail(err)
 	}
 	if nst.Size() != st.Size() || !nst.ModTime().Equal(st.ModTime()) {
-		os.Remove(tmp)
-		return 0, errFileChanged
+		return fail(errFileChanged)
 	}
-	if now, err := os.ReadFile(fr.Path); err != nil || !bytes.Equal(now, b) {
-		os.Remove(tmp)
-		if err != nil {
-			return 0, err
-		}
-		return 0, errFileChanged
+	if now, err := os.ReadFile(source); err != nil {
+		return fail(err)
+	} else if !bytes.Equal(now, was) {
+		return fail(errFileChanged)
 	}
 	if err := replaceFile(tmp, target); err != nil {
 		if _, serr := os.Stat(target); serr == nil {
 			os.Remove(tmp) // original is still in place; the temp copy is not needed
 		}
-		return 0, err
+		return nil, err
 	}
-	if o.Overwrite {
-		if nst, err := os.Stat(target); err == nil {
-			fr.Size, fr.ModTime = nst.Size(), nst.ModTime()
-		}
+	nst, err = os.Stat(target)
+	if err != nil {
+		return nil, nil // the swap itself is done
 	}
-	fr.SavedAs = target
-	return len(drop), nil
+	return nst, nil
 }
 
 // verify is verifyRebuild; a variable so a test can prove that a save really

@@ -14,9 +14,10 @@ Timecodes are never touched. Only whole cues are removed, and `.srt` cue numbers
 ## Using it
 
 1. **Folders** — add a folder, single files, a network share (Network / NAS…), paste a path, or drag and drop.
-2. **Options** — include subfolders; overwrite the originals or write `name.clean.srt` copies; optionally keep a `.bak` backup. Older backups and copies with other content are never replaced; the new one gets a number. **Skip unchanged files** (on by default) does not read files again where the last scan found nothing, as long as their size and date are the same; untick it to check everything.
+2. **Options** — include subfolders; overwrite the originals or write `name.clean.srt` copies; optionally keep a `.bak` backup. Older backups and copies with other content are never replaced; the new one gets a number. **Skip unchanged files** (on by default) does not read files again where the last scan found nothing, as long as their size and date are the same; untick it to check everything. **Skip folders…** lists folders that are never scanned: a name (`backup-cold`) counts everywhere, a full path is one folder with everything in it.
 3. **Scan & preview** — nothing is changed yet. Ticked rows are promo and will be removed. Yellow rows are "check" rows: they look suspicious (a link, a domain, a possible credit) but are only removed if you tick them. Double-click a row to show the file in Explorer.
 4. **Clean** — removes the ticked cues. Each row turns into "removed ✓" and the full report is on the Log tab.
+5. **Undo…** — if something was removed that should have stayed, pick the clean and the files, and they get back exactly what they held before. A file that changed after that clean is left alone. Works for cleans with "Overwrite originals"; the last 20 cleans are kept (up to 300 MB, the newest always). A file that was cleaned twice is restored by undoing the newest clean first.
 
 ### Your own rules
 
@@ -34,7 +35,7 @@ keep: www.rickandmorty.com
 
 Upper and lower case are ignored, also for Turkish İ/i and I/ı. `keep` wins over `remove`, and both win over the built-in rules. The file is re-read at every scan.
 
-The app is portable: `settings.json`, `rules.txt`, `checked.tsv` (the list of unchanged files; safe to delete), `srtclean.log` and `srtclean-crash.log` are kept next to the exe. Nothing is installed and nothing is written elsewhere, unless the exe's folder is read-only (then `%APPDATA%\SRT Cleaner` is used).
+The app is portable: `settings.json`, `rules.txt`, `checked.tsv` (the list of unchanged files; safe to delete), `undo\` (the originals for Undo; safe to delete), `srtclean.log` and `srtclean-crash.log` are kept next to the exe. Nothing is installed and nothing is written elsewhere, unless the exe's folder is read-only (then `%APPDATA%\SRT Cleaner` is used).
 
 ### What is skipped
 
@@ -45,6 +46,7 @@ The app is portable: `settings.json`, `rules.txt`, `checked.tsv` (the list of un
 ### Safety
 
 - A file that changed since the scan is refused; scan again.
+- With "Overwrite originals" the original is saved for Undo first. If that is not possible, for example because the disk is full, the subtitle is not changed.
 - Read-only files are refused, never unlocked.
 - The cleaned text is read back before it replaces the original; if it is not exactly the original minus the ticked cues, the file is left alone.
 - A save that failed because of the network, a lock or a full disk can be retried with Clean; nothing was changed.

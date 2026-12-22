@@ -39,7 +39,7 @@ func TestCollectMatchesPlainWalk(t *testing.T) {
 	})
 	sort.Strings(want)
 	prog := &listProgress{}
-	files, hidden, errs := collect([]string{root, filepath.Join(root, "Show 02")}, true, nil, prog, nil)
+	files, hidden, errs := collect([]string{root, filepath.Join(root, "Show 02")}, true, nil, prog, nil, nil)
 	if !reflect.DeepEqual(files, want) {
 		t.Errorf("found %d files, want %d", len(files), len(want))
 	}

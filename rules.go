@@ -83,11 +83,12 @@ var promoRules = append([]rule{
 	r(`\byts\s*\.\s*(bz|gg|mx|lt|am|ag|rs|pm|do|lol|ltd)\b`, "YTS site", "yts"),
 	r(`\byts\s*movies\b|\byify\b`, "YIFY/YTS", "yts", "yify").vetoes(talk),
 	r(`\brarbg\b`, "RARBG", "rarbg").vetoes(talk),
-	r(`\bopen-?subtitles\b|open\s+subtitles\s*\.\s*(org|com)|\bsubscene\b|\baddic7ed\b|\bpodnapisi\b|subtitles\s*\.\s*org|\bcenflix\b|\bmy-subs\b|getdirectlink|\bhdmovie8\b|\bexplosiveskull\b|\bpsarips\b|titlovi\s*\.\s*com|\bosdb\.link\b`, "subtitle/movie site",
-		"open", "subscene", "addic7ed", "podnapisi", "subtitles", "cenflix", "my-subs", "getdirectlink", "hdmovie8", "explosiveskull", "psarips", "titlovi", "osdb"),
+	r(`\bopen-?subtitles\b|open\s+subtitles\s*\.\s*(org|com)|\bsubscene\b|\baddic7ed\b|\bpodnapisi\b|subtitles\s*\.\s*org|\bcenflix\b|\bmy-subs\b|getdirectlink|\bhdmovie8\b|\bexplosiveskull\b|\bpsarips\b|titlovi\s*\.\s*com|\bosdb\.link\b|\b(turkce)?altyazi\s*\.\s*(org|net|com)\b|\bplanetdp\s*\.\s*org\b|\bdivxplanet\s*\.\s*com\b`, "subtitle/movie site",
+		"open", "subscene", "addic7ed", "podnapisi", "subtitles", "cenflix", "my-subs", "getdirectlink", "hdmovie8", "explosiveskull", "psarips", "titlovi", "osdb", "altyazi", "planetdp", "divxplanet"),
 	r(`remove\s+all\s+ads|opt\s+out\s+of\s+all\s+ads|^\W*advertise\s+your\s+(product|brand|business)|support\s+us\s+and\s+become\s+(a\s+)?vip|become\s+a?\s*vip\s+member`, "advert", "ads", "advertise", "vip").needs(linkish),
 	r(`watch\s+(movies|films)\s+(and\s+tv\s+shows\s+)?online|free\s+online\s+movies|want\s+more\s+fun\s+like\b.*\bmovie|free\s+warez|best\s+(movie|subtitle)s?\s+site`, "advert", "watch", "online", "want", "warez", "best").needs(linkish),
 	r(`\b(use|enter)\s+promo\s*code\s+\S|promo\s*code\s*:\s*\S`, promoCodeReason, "promo").vetoes(spoken),
+	r(`\b(use|with|enter)\s+(the\s+)?(free|promo|bonus|discount)?\s*code:?\s+["'“]?(?-i:[A-Z0-9]{4,})\b`, "advert code", "code").needs(linkish).vetoes(spoken),
 	r(`\b1xbet\b|\bbet365\b|\bmelbet\b`, "betting advert", "1xbet", "bet365", "melbet"),
 	r(`\bt\.me/|\btelegram\b.{0,40}(@\w|https?://|\bwww\.)|\btelegram\s*:\s*@`, "telegram link", "t.me/", "telegram"),
 	r(`\btelegram\s+(channel|group|kanal)|\bkanal\w*\s+(na\s+)?telegram`, "telegram channel", "telegram").vetoes(talk),
@@ -100,9 +101,9 @@ var promoRules = append([]rule{
 	// translator/encoder credits use everyday words ("subs by Norway, sir"), so
 	// only at the start or end of a file, and only with a name and nothing else
 	r(`^\W*`+workCredit+`([\s\-–—,.&|/]+`+workCredit+`){0,3}`+foreignTail, weakCreditReason, "by").vetoes(creditVeto),
-	r(`^\W*(english\s+)?(subtitles|subs|srt|captions|closed\s+captions?|captioning|sync(ed)?|re-?sync(ed)?|ripped|encoded)\s*:\s*`+properName+foreignTail, creditLabel, ":").vetoes(labelAnswer),
+	r(`^\W*(english\s+)?(subtitles|subs|srt|captions|closed\s+captions?|captioning|sync(ed)?|re-?sync(ed)?|ripped|encoded)\s*:\s*`+properName+foreignTail, creditLabel, "subtitles", "subs", "srt", "caption", "sync", "ripped", "encoded").vetoes(labelAnswer),
 	// one word in small letters is a nickname, unless it is an answer
-	r(`^\W*(english\s+)?(subtitles|subs|captions|closed\s+captions?)\s*:\s*[\p{L}\d_-]{3,40}`+foreignTail, creditLabel, ":").vetoes(labelAnswer),
+	r(`^\W*(english\s+)?(subtitles|subs|captions|closed\s+captions?)\s*:\s*[\p{L}\d_-]{3,40}`+foreignTail, creditLabel, "subtitles", "subs", "caption").vetoes(labelAnswer),
 	r(`captioned\s+by\s+(the\s+national|visual\s+data|vitac)|caption(s|ing)?\s+by\s+(vitac?|cci|ncsi)\b|caption(s|ing)\s+(made\s+possible|provided|paid\s+for|sponsored)\s+by\b|media\s+access\s+group\s+at\s+wgbh|beta\s+version\s+softsub`, "captioning credit", "caption", "media", "softsub"),
 }, foreignCreditRules()...)
 
@@ -113,7 +114,7 @@ var suspectRules = append([]rule{
 		".com", ".net", ".org", ".io", ".info", ".club", ".site", ".online", ".live", ".vip", ".app", ".cc", ".ws", ".xyz", ".gov", ".tv", ".bz", ".gg", ".mx"),
 	r(`^\W*(subtitles?|subs?|captions?)\b.{0,20}\bby\b`, "possible credit", "by"),
 	r(`^\W*`+workCreditVerb+`\s+by\b`, "possible credit", "by").vetoes(creditVeto),
-	r(`^\W*(english\s+)?(subtitles|subs|captions|closed\s+captions?)\s*:\s*\S`, "possible credit", ":"),
+	r(`^\W*(english\s+)?(subtitles|subs|captions|closed\s+captions?)\s*:\s*\S`, "possible credit", "subtitles", "subs", "caption"),
 	r(`\byts\b|\byify\b|\brarbg\b`, "names a movie site", "yts", "yify", "rarbg"),
 	r(`\btelegram\s+(channel|group|kanal)`, "names a telegram channel", "telegram"),
 }, foreignSuspectRules()...)
@@ -131,6 +132,9 @@ var (
 // It does the same as replacing tagRe and then spaceRe with " " (see
 // plainTextRegex in the tests), in one pass, because it runs on every cue.
 func plainText(s string) string {
+	if !isASCII(s) {
+		s = invisible.Replace(s)
+	}
 	if strings.IndexByte(s, '\\') >= 0 || strings.IndexByte(s, '|') >= 0 || strings.IndexByte(s, 0) >= 0 {
 		s = tagSpace.Replace(s)
 	}
@@ -165,6 +169,12 @@ func plainText(s string) string {
 	}
 	return strings.TrimSpace(b.String())
 }
+
+// invisible: characters without a shape (zero-width spaces, direction marks,
+// soft hyphen). They can split a word ("Y\u200bTS.MX") so that no rule sees it.
+var invisible = strings.NewReplacer("\u00ad", "", "\u200b", "", "\u200c", "", "\u200d", "", "\u200e", "", "\u200f", "",
+	"\u202a", "", "\u202b", "", "\u202c", "", "\u202d", "", "\u202e", "", "\u2060", "",
+	"\u2066", "", "\u2067", "", "\u2068", "", "\u2069", "", "\ufeff", "")
 
 // maxJudged: Classify reads this many bytes of a cue. Real cues are a few
 // hundred characters; corrupt files can have megabyte "cues" that would make
@@ -228,14 +238,20 @@ func isASCII(s string) bool {
 	return true
 }
 
-// litIndex finds the rules worth trying in one pass over a cue: bit i of an
-// entry is set when a literal of rule i starts with those bytes. Literals of
-// one, two and more bytes have their own table. Byte groups share entries, so
-// it can name too many rules but never too few.
+// litIndex finds, in one pass over a cue, the rules that have one of their
+// literals in it. Literals of one, two and more bytes have their own table;
+// the tables only say where to look, the literal itself is then compared, so
+// the answer is exact.
 type litIndex struct {
 	one   [256]uint64
-	two   [1024]uint64
-	three [8192]uint64
+	two   [1024]uint16 // number of a list in refs, 0 = none
+	three [8192]uint16
+	refs  [][]litRef
+}
+
+type litRef struct {
+	lit   string
+	rules uint64 // bit i: rule i has this literal
 }
 
 func slot2(a, b byte) int    { return (int(a)*33 ^ int(b)) & 1023 }
@@ -245,36 +261,60 @@ func indexLits(rules []rule) *litIndex {
 	if len(rules) > 64 {
 		panic("litIndex holds 64 rules")
 	}
-	x := new(litIndex)
+	x := &litIndex{refs: make([][]litRef, 1)}
+	add := func(slot *uint16, lit string, bit uint64) {
+		if *slot == 0 {
+			*slot = uint16(len(x.refs))
+			x.refs = append(x.refs, nil)
+		}
+		list := x.refs[*slot]
+		for i := range list {
+			if list[i].lit == lit {
+				list[i].rules |= bit
+				return
+			}
+		}
+		x.refs[*slot] = append(list, litRef{lit, bit})
+	}
 	for i, ru := range rules {
+		bit := uint64(1) << i
 		for _, l := range ru.lits {
 			switch len(l) {
 			case 0:
 				panic("empty literal in rule " + ru.reason)
 			case 1:
-				x.one[l[0]] |= 1 << i
+				x.one[l[0]] |= bit
 			case 2:
-				x.two[slot2(l[0], l[1])] |= 1 << i
+				add(&x.two[slot2(l[0], l[1])], l, bit)
 			default:
-				x.three[slot3(l[0], l[1], l[2])] |= 1 << i
+				add(&x.three[slot3(l[0], l[1], l[2])], l, bit)
 			}
 		}
 	}
 	return x
 }
 
-func (x *litIndex) candidates(low string) (set uint64) {
-	var a, b byte // the two bytes before c
+// rulesIn returns the rules with a literal in low; bit i stands for rule i.
+func (x *litIndex) rulesIn(low string) (set uint64) {
+	look := func(list uint16, at int) {
+		for _, r := range x.refs[list] {
+			if strings.HasPrefix(low[at:], r.lit) {
+				set |= r.rules
+			}
+		}
+	}
 	for i := 0; i < len(low); i++ {
-		c := low[i]
-		set |= x.one[c]
-		if i > 0 {
-			set |= x.two[slot2(b, c)]
+		set |= x.one[low[i]]
+		if i+1 < len(low) {
+			if l := x.two[slot2(low[i], low[i+1])]; l != 0 {
+				look(l, i)
+			}
+			if i+2 < len(low) {
+				if l := x.three[slot3(low[i], low[i+1], low[i+2])]; l != 0 {
+					look(l, i)
+				}
+			}
 		}
-		if i > 1 {
-			set |= x.three[slot3(a, b, c)]
-		}
-		a, b = b, c
 	}
 	return set
 }
@@ -287,13 +327,13 @@ var usePrefilter = true
 // firstMatch returns the first rule that fires. weak is the reason of the
 // first rule whose phrase matched but whose need (a link) did not.
 func firstMatch(rules []rule, x *litIndex, t, low string) (hit rule, ok bool, weak string) {
-	set := x.candidates(low)
+	set := x.rulesIn(low)
 	if usePrefilter && set == 0 {
 		return rule{}, false, ""
 	}
 	for i := range rules {
 		ru := &rules[i]
-		if usePrefilter && (set&(1<<i) == 0 || !containsAny(low, ru.lits)) {
+		if usePrefilter && set&(1<<i) == 0 {
 			continue
 		}
 		if !ru.re.MatchString(t) {
@@ -311,13 +351,4 @@ func firstMatch(rules []rule, x *litIndex, t, low string) (hit rule, ok bool, we
 		return *ru, true, weak
 	}
 	return rule{}, false, weak
-}
-
-func containsAny(s string, subs []string) bool {
-	for _, x := range subs {
-		if strings.Contains(s, x) {
-			return true
-		}
-	}
-	return false
 }

@@ -81,7 +81,7 @@ func foreignCreditRules() []rule {
 	label := labels + `(\s*(&|/|,|\+|and|et|e|y|i|und|en|och|og|ve|и)\s*` + labels + `)?\s*[:：]\s*` + properName
 	return []rule{
 		// one label or several in a row ("Traduction : A  Synchro : B")
-		r(`^[\s\pP\pS]*`+label+`(\s`+label+`){0,3}`+foreignTail, foreignCreditReason, ":", "："),
+		r(`^[\s\pP\pS]*`+label+`(\s`+label+`){0,3}`+foreignTail, foreignCreditReason, creditLits(creditLabels)...),
 		r(`^[\s\pP\pS]*`+creditAlt(creditByPhrases)+`\s*[:：]?\s+`+properName+foreignTail, foreignCreditReason, creditLits(creditByPhrases)...),
 	}
 }
@@ -92,6 +92,6 @@ func foreignCreditRules() []rule {
 func foreignSuspectRules() []rule {
 	return []rule{
 		r(`^[\s\pP\pS]*`+creditAlt(creditByPhrases)+`\s*[:：]?\s+[^\s.!?:：]{2,40}`+foreignTail, "possible credit", creditLits(creditByPhrases)...),
-		r(`^[\s\pP\pS]*`+creditAlt(creditLabels)+`(\s+[^\s:：]+){0,3}\s*[:：]\s*[^.!?:：]{1,40}`+foreignTail, "possible credit", ":", "："),
+		r(`^[\s\pP\pS]*`+creditAlt(creditLabels)+`(\s+[^\s:：]+){0,3}\s*[:：]\s*[^.!?:：]{1,40}`+foreignTail, "possible credit", creditLits(creditLabels)...),
 	}
 }

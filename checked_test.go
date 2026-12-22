@@ -12,7 +12,7 @@ import (
 func scanOnce(t *testing.T, root string) (read []string) {
 	t.Helper()
 	stamps := map[string]stamp{}
-	files, _, errs := collect([]string{root}, true, nil, nil, stamps)
+	files, _, errs := collect([]string{root}, true, nil, nil, stamps, nil)
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}

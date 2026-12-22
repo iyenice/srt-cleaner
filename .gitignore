@@ -2,6 +2,9 @@
 srtclean-cli
 /srt-cleaner
 settings.json
+settings.json.damaged
+checked.tsv
+undo/
 rules.txt
 rules.txt.tmp
 settings.json.tmp
